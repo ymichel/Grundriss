@@ -48,11 +48,22 @@ NW_BASIS = "https://www.opengeodata.nrw.de/produkte/geobasis/3dg/lod2_gml/lod2_g
 # Niedersachsen: GML-Kacheln 1 × 1 km im Objektspeicher des LGLN (STAC-Katalog lod.stac.lgln.niedersachsen.de),
 # CC BY 4.0. Die Liste mit Datum und Größe kommt direkt aus dem Bucket-Listing. Ablage wie NW gzip-komprimiert.
 NI_BUCKET = "https://lod2.s3.eu-de.cloud-object-storage.appdomain.cloud/"
-SRID = {"BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832, "NI": 25832}
+# Sachsen: öffentliche Nextcloud-Freigabe des GeoSN (Batch-Download auf geodaten.sachsen.de), rund 4.900 ZIPs
+# je Kachel 2 × 2 km, CityGML 1.0, UTM33. Die Liste mit Datum und Größe liefert ein WebDAV-PROPFIND.
+SN_DAV = "https://geocloud.landesvermessung.sachsen.de/public.php/dav/files/AyJqXpJAZJXomCb/"
+# Rheinland-Pfalz: Massen-Download des LVermGeo, Metalink-Datei mit allen GML-Kacheln (2 × 2 km, UTM32),
+# dl-de/by-2.0. Gespeichert gzip-komprimiert wie NW.
+RP_META4 = "https://geobasis-rlp.de/data/geb3dlo/current/meta4/geb3dlo_gml_07.meta4"
+# Mecklenburg-Vorpommern: ATOM-Feed des LAIV, rund 6.300 ZIPs (je Kachel 2 × 2 km, CityGML 1.0, UTM33), CC BY 4.0
+MV_ATOM = "https://www.geodaten-mv.de/dienste/gebaeude_atom?type=dataset&id=8397b554-5cb9-4274-8be8-c20490d9a6e8"
+SRID = {"BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832, "NI": 25832, "MV": 25833, "SN": 25833, "RP": 25832}
 QUELLENANGABE = {
     "BE": "Geoportal Berlin / 3D-Gebäudemodelle LoD2, dl-de/zero-2.0",
     "BB": "GeoBasis-DE/LGB, dl-de/by-2.0 (www.govdata.de/dl-de/by-2-0)",
     "HH": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), 3D-Gebäudemodell LoD2-DE, dl-de/by-2.0",
+    "RP": "©GeoBasis-DE / LVermGeoRP (2026), 3D-Gebäudemodell LoD2, dl-de/by-2.0",
+    "SN": "GeoSN (Landesamt für Geobasisinformation Sachsen), 3D-Stadtmodell LoD2, dl-de/by-2.0",
+    "MV": "© GeoBasis-DE/M-V (2026), 3D-Gebäudedaten LoD2, CC BY 4.0",
     "NI": "Landesamt für Geoinformation und Landesvermessung Niedersachsen (LGLN), 3D-Gebäudemodell LoD2, CC BY 4.0",
     "NW": "Land NRW (2026), Datenlizenz Deutschland - Zero - Version 2.0 (www.govdata.de/dl-de/zero-2-0), 3D-Gebäudemodell LoD2",
     "HE": "Hessische Verwaltung für Bodenmanagement und Geoinformation (HVBG), 3D-Gebäudemodelle LoD2, frei nach § 18 HVGG, Daten bearbeitet",
@@ -86,6 +97,24 @@ def kachelliste(client: httpx.Client, land: str) -> dict[str, dict]:
         stand = re.search(r"<updated>(\d{4}-\d\d-\d\d)", r.text).group(1)
         urls = sorted(set(re.findall(r'href="(https://gdi\.berlin\.de/data/a_lod2/atom/LoD2_[\d_]+\.zip)"', r.text)))
         return {u.rsplit("/", 1)[1]: {"url": u, "stand": stand, "groesse": None} for u in urls}
+    if land == "SN":
+        return _sn_kacheln(client)
+    if land == "RP":
+        r = client.get(RP_META4)
+        r.raise_for_status()
+        ns = "{urn:ietf:params:xml:ns:metalink}"
+        wurzel = ET.fromstring(r.content)
+        stand = (wurzel.findtext(ns + "published") or date.today().isoformat())[:10]
+        return {f.get("name") + ".gz": {"url": f.findtext(ns + "url"), "stand": stand, "groesse": int(f.findtext(ns + "size"))}
+                for f in wurzel.iter(ns + "file") if f.get("name", "").endswith(".gml")}
+    if land == "MV":
+        r = client.get(MV_ATOM)
+        r.raise_for_status()
+        stand = re.search(r"<updated>(\d{4}-\d\d-\d\d)", r.text).group(1)
+        urls = sorted(set(u.replace("&amp;", "&") for u in re.findall(r'href="(https://www\.geodaten-mv\.de/dienste/gebaeude_download\?[^"]+\.zip)"', r.text)))
+        if not urls:
+            raise RuntimeError(f"Keine LoD2-Kacheln im Feed {MV_ATOM} (Aufbau geändert?)")
+        return {u.rsplit("file=", 1)[1]: {"url": u, "stand": stand, "groesse": None} for u in urls}
     if land == "HE":
         return _he_pakete(client)
     if land == "HH":
@@ -106,6 +135,21 @@ def kachelliste(client: httpx.Client, land: str) -> dict[str, dict]:
         kacheln[name] = {"url": BB_LISTE + name, "stand": datum, "groesse": groesse}
     if not kacheln:
         raise RuntimeError(f"Keine Kacheln unter {BB_LISTE} gefunden (Seitenaufbau geändert?)")
+    return kacheln
+
+
+def _sn_kacheln(client: httpx.Client) -> dict[str, dict]:
+    r = client.request("PROPFIND", SN_DAV, headers={"Depth": "1", "X-Requested-With": "XMLHttpRequest"})
+    r.raise_for_status()
+    d = "{DAV:}"
+    kacheln = {}
+    for x in ET.fromstring(r.content).iter(d + "response"):
+        name = x.findtext(d + "href").rsplit("/", 1)[1]
+        if name.startswith("lod2_") and name.endswith("_citygml.zip"):
+            stand = datetime.strptime(x.findtext(f".//{d}getlastmodified"), "%a, %d %b %Y %H:%M:%S %Z").date().isoformat()
+            kacheln[name] = {"url": SN_DAV + name, "stand": stand, "groesse": int(x.findtext(f".//{d}getcontentlength"))}
+    if not kacheln:
+        raise RuntimeError(f"Keine LoD2-Kacheln unter {SN_DAV} gefunden (Freigabe geändert?)")
     return kacheln
 
 
@@ -220,7 +264,7 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
             return name
 
         # viele kleine Kacheln (NW, NI): mehr parallele Abrufe, sonst bremst die Latenz je Datei
-        with ThreadPoolExecutor(max_workers=2 if land == "HE" else 16 if land in ("NW", "NI") else 6) as pool:
+        with ThreadPoolExecutor(max_workers=2 if land == "HE" else 16 if land in ("NW", "NI", "RP") else 6) as pool:
             for i, name in enumerate(pool.map(eine, zu_laden), 1):
                 index[name] = auswahl[name]
                 if i % 200 == 0 or i == len(zu_laden) or land == "HE":
@@ -228,7 +272,7 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
                     print(f"  {i}/{len(zu_laden)} Kacheln geladen", flush=True)
     index_datei.write_text(json.dumps(index, indent=1))
     meta = {
-        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HH": HH_CKAN, "NW": NW_BASIS, "NI": NI_BUCKET}[land],
+        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HH": HH_CKAN, "NW": NW_BASIS, "NI": NI_BUCKET, "MV": MV_ATOM, "SN": SN_DAV, "RP": RP_META4}[land],
         "kacheln": sorted(auswahl),
         "stand": max(k["stand"] for k in auswahl.values()),
         "vollstaendig": not limit,
