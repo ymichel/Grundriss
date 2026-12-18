@@ -14,6 +14,7 @@ Funktion, Dachform, Höhen. Abgleich über den Hash wie bei den Flurstücken.
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import re
@@ -41,11 +42,15 @@ HE_REST = "https://gds.hessen.de/INTERSHOP/rest/WFS/HLBG-Geodaten-Site/-/downloa
 HE_PFAD = "3D-Daten/3D-Gebäudemodelle/3D-Gebäudemodelle LoD2"
 # Hamburg: ein Gesamtpaket (ZIP mit rund 800 GML-Kacheln 1 × 1 km, UTM32) im Transparenzportal, neueste Fassung per CKAN-API
 HH_CKAN = "https://suche.transparenz.hamburg.de/api/3/action/package_search"
-SRID = {"BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832}
+# Nordrhein-Westfalen: rund 35.000 GML-Kacheln (zusammen etwa 220 GB unkomprimiert) bei OpenGeodata.NRW,
+# dl-de/zero-2.0. Gespeichert wird jede Kachel gzip-komprimiert (etwa ein Zehntel).
+NW_BASIS = "https://www.opengeodata.nrw.de/produkte/geobasis/3dg/lod2_gml/lod2_gml/"
+SRID = {"BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832}
 QUELLENANGABE = {
     "BE": "Geoportal Berlin / 3D-Gebäudemodelle LoD2, dl-de/zero-2.0",
     "BB": "GeoBasis-DE/LGB, dl-de/by-2.0 (www.govdata.de/dl-de/by-2-0)",
     "HH": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), 3D-Gebäudemodell LoD2-DE, dl-de/by-2.0",
+    "NW": "Land NRW (2026), Datenlizenz Deutschland - Zero - Version 2.0 (www.govdata.de/dl-de/zero-2-0), 3D-Gebäudemodell LoD2",
     "HE": "Hessische Verwaltung für Bodenmanagement und Geoinformation (HVBG), 3D-Gebäudemodelle LoD2, frei nach § 18 HVGG, Daten bearbeitet",
 }
 
@@ -81,6 +86,11 @@ def kachelliste(client: httpx.Client, land: str) -> dict[str, dict]:
         return _he_pakete(client)
     if land == "HH":
         return _hh_paket(client)
+    if land == "NW":
+        r = client.get(NW_BASIS + "index.json")
+        r.raise_for_status()
+        return {f["name"] + ".gz": {"url": NW_BASIS + f["name"], "stand": f["timestamp"][:10], "groesse": int(f["size"])}
+                for ds in r.json()["datasets"] for f in ds["files"] if f["name"].endswith(".gml")}
     r = client.get(BB_LISTE)
     r.raise_for_status()
     kacheln = {}
@@ -136,11 +146,14 @@ def _laden(client: httpx.Client, url: str, ziel: Path) -> None:
     for versuch in range(1, 6):
         try:
             tmp = ziel.with_suffix(".tmp")
-            with client.stream("GET", url) as r, tmp.open("wb") as f:
+            # einzelne GML-Kacheln (NW) komprimiert ablegen, ZIP-Pakete so wie geliefert
+            gml = ziel.name.endswith(".gml.gz")
+            with client.stream("GET", url) as r, (gzip.open(tmp, "wb", compresslevel=6) if gml else tmp.open("wb")) as f:
                 r.raise_for_status()
                 for block in r.iter_bytes(1 << 20):
                     f.write(block)
-            zipfile.ZipFile(tmp).testzip()
+            if not gml:
+                zipfile.ZipFile(tmp).testzip()
             tmp.rename(ziel)
             return
         except (httpx.HTTPError, zipfile.BadZipFile) as fehler:
@@ -184,7 +197,7 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
                     print(f"  {i}/{len(zu_laden)} Kacheln geladen", flush=True)
     index_datei.write_text(json.dumps(index, indent=1))
     meta = {
-        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HH": HH_CKAN}[land],
+        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HH": HH_CKAN, "NW": NW_BASIS}[land],
         "kacheln": sorted(auswahl),
         "stand": max(k["stand"] for k in auswahl.values()),
         "vollstaendig": not limit,
@@ -314,6 +327,8 @@ def _wkt(polygone: list) -> str:
 
 def _aufgaben(datei: str) -> list[str]:
     """Ein Paket mit vielen GML-Kacheln (Hamburg) wird je Kachel verteilt: „pfad::name“."""
+    if not datei.endswith(".zip"):
+        return [datei]
     with zipfile.ZipFile(datei) as z:
         gml = [n for n in z.namelist() if n.endswith((".gml", ".xml"))]
         if len(gml) > 1 and not any(n.lower().endswith(".zip") for n in z.namelist()):
@@ -343,6 +358,15 @@ def gebaeude_lesen(zip_pfad: str) -> list[tuple[str, str, str, str | None]]:
                             zeilen.append(_gebaeude(b, kachel))
                         el.clear()
 
+    if zip_pfad.endswith(".gml.gz"):
+        with gzip.open(zip_pfad) as f:
+            for _, el in ET.iterparse(f):
+                if el.tag == CORE + "cityObjectMember":
+                    b = el.find(BLDG + "Building")
+                    if b is not None:
+                        zeilen.append(_gebaeude(b, Path(zip_pfad).name[:-7]))
+                    el.clear()
+        return zeilen
     if "::" in zip_pfad:
         pfad, name = zip_pfad.split("::", 1)
         with zipfile.ZipFile(pfad) as z, z.open(name) as f:
