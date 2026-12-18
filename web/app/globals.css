@@ -103,8 +103,6 @@ table.alternativen td:last-child { text-align: right; white-space: nowrap; }
 .grau { color: #888; }
 .knoepfe.inline { display: inline-flex; margin: 0 0 0 6px; }
 
-/* Hinweis auf eine neuere Version */
-  border-left: 4px solid #e0b400; border-radius: 6px; padding: 8px 30px 8px 10px; font-size: 13px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
 @media print { .kopfzeile { display: none; } }
 .ebenen label.aus { color: #9ca3af; cursor: help; }
 .kopfzeile { height: 46px; box-sizing: border-box; display: flex; align-items: center; gap: 22px; padding: 0 18px; background: #1f2a37; color: #fff; position: relative; z-index: 10; }
