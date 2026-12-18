@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> None:
     gb.add_argument("--erzwingen", action="store_true", help="Plausibilitätsprüfungen übergehen")
 
     bp = sub.add_parser("bplaene", help="Bebauungspläne (Geltungsbereiche) laden und abgleichen")
-    bp.add_argument("--land", required=True, choices=["BE", "BB", "HE", "HH"], help="Bundesland")
+    bp.add_argument("--land", required=True, choices=["BE", "BB", "HE", "HH", "MV"], help="Bundesland")
 
     en = sub.add_parser("entfernen", help="Alle Daten eines Landes löschen (Flurstücke, Adressen, Bodenrichtwerte)")
     en.add_argument("--land", required=True, help="Bundesland, z. B. HH")
