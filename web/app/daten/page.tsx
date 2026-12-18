@@ -233,7 +233,6 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
 
   return (
     <main className="datenseite">
-      <p><Link href="/">← zur Karte</Link></p>
       <h1>Lokaler Datenbestand</h1>
       <p className="klein">
         Je Land: Anzahl der aktuellen Objekte, Datenstand und Zeitpunkt des letzten Imports. Datenbank: {groesse.rows[0].g}.

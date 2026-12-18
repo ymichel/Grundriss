@@ -377,7 +377,6 @@ export default function Karte() {
 
       <aside className="leiste">
         <h1>Grundstücks-Steckbrief</h1>
-        <p className="klein"><a href="/daten">Datenbestand je Bundesland</a></p>
         {!f && <p className="hinweis">Auf ein Flurstück in der Karte klicken (Berlin, Brandenburg oder Hessen, ab Zoomstufe 14).</p>}
         {laedt && <p className="hinweis">Lade …</p>}
         {f && (
