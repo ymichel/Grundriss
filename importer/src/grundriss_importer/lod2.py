@@ -45,11 +45,15 @@ HH_CKAN = "https://suche.transparenz.hamburg.de/api/3/action/package_search"
 # Nordrhein-Westfalen: rund 35.000 GML-Kacheln (zusammen etwa 220 GB unkomprimiert) bei OpenGeodata.NRW,
 # dl-de/zero-2.0. Gespeichert wird jede Kachel gzip-komprimiert (etwa ein Zehntel).
 NW_BASIS = "https://www.opengeodata.nrw.de/produkte/geobasis/3dg/lod2_gml/lod2_gml/"
-SRID = {"BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832}
+# Niedersachsen: GML-Kacheln 1 × 1 km im Objektspeicher des LGLN (STAC-Katalog lod.stac.lgln.niedersachsen.de),
+# CC BY 4.0. Die Liste mit Datum und Größe kommt direkt aus dem Bucket-Listing. Ablage wie NW gzip-komprimiert.
+NI_BUCKET = "https://lod2.s3.eu-de.cloud-object-storage.appdomain.cloud/"
+SRID = {"BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832, "NI": 25832}
 QUELLENANGABE = {
     "BE": "Geoportal Berlin / 3D-Gebäudemodelle LoD2, dl-de/zero-2.0",
     "BB": "GeoBasis-DE/LGB, dl-de/by-2.0 (www.govdata.de/dl-de/by-2-0)",
     "HH": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), 3D-Gebäudemodell LoD2-DE, dl-de/by-2.0",
+    "NI": "Landesamt für Geoinformation und Landesvermessung Niedersachsen (LGLN), 3D-Gebäudemodell LoD2, CC BY 4.0",
     "NW": "Land NRW (2026), Datenlizenz Deutschland - Zero - Version 2.0 (www.govdata.de/dl-de/zero-2-0), 3D-Gebäudemodell LoD2",
     "HE": "Hessische Verwaltung für Bodenmanagement und Geoinformation (HVBG), 3D-Gebäudemodelle LoD2, frei nach § 18 HVGG, Daten bearbeitet",
 }
@@ -91,6 +95,8 @@ def kachelliste(client: httpx.Client, land: str) -> dict[str, dict]:
         r.raise_for_status()
         return {f["name"] + ".gz": {"url": NW_BASIS + f["name"], "stand": f["timestamp"][:10], "groesse": int(f["size"])}
                 for ds in r.json()["datasets"] for f in ds["files"] if f["name"].endswith(".gml")}
+    if land == "NI":
+        return _ni_kacheln(client)
     r = client.get(BB_LISTE)
     r.raise_for_status()
     kacheln = {}
@@ -100,6 +106,30 @@ def kachelliste(client: httpx.Client, land: str) -> dict[str, dict]:
         kacheln[name] = {"url": BB_LISTE + name, "stand": datum, "groesse": groesse}
     if not kacheln:
         raise RuntimeError(f"Keine Kacheln unter {BB_LISTE} gefunden (Seitenaufbau geändert?)")
+    return kacheln
+
+
+def _ni_kacheln(client: httpx.Client) -> dict[str, dict]:
+    """Alle GML-Kacheln aus dem S3-Listing (je Seite bis 1000 Einträge)."""
+    kacheln, token = {}, None
+    ns = "{http://s3.amazonaws.com/doc/2006-03-01/}"
+    while True:
+        params = {"list-type": "2", "prefix": "LoD2_", "max-keys": "1000"}
+        if token:
+            params["continuation-token"] = token
+        r = client.get(NI_BUCKET, params=params)
+        r.raise_for_status()
+        wurzel = ET.fromstring(r.content)
+        for c in wurzel.iter(ns + "Contents"):
+            name = c.findtext(ns + "Key")
+            if name.endswith(".gml"):
+                kacheln[name + ".gz"] = {"url": NI_BUCKET + name, "stand": c.findtext(ns + "LastModified")[:10],
+                                        "groesse": int(c.findtext(ns + "Size"))}
+        token = wurzel.findtext(ns + "NextContinuationToken")
+        if wurzel.findtext(ns + "IsTruncated") != "true" or not token:
+            break
+    if not kacheln:
+        raise RuntimeError(f"Keine LoD2-Kacheln unter {NI_BUCKET} gefunden (Aufbau geändert?)")
     return kacheln
 
 
@@ -189,7 +219,8 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
             _laden(client, k["url"], spiegel / name)
             return name
 
-        with ThreadPoolExecutor(max_workers=2 if land == "HE" else 6) as pool:
+        # viele kleine Kacheln (NW, NI): mehr parallele Abrufe, sonst bremst die Latenz je Datei
+        with ThreadPoolExecutor(max_workers=2 if land == "HE" else 16 if land in ("NW", "NI") else 6) as pool:
             for i, name in enumerate(pool.map(eine, zu_laden), 1):
                 index[name] = auswahl[name]
                 if i % 200 == 0 or i == len(zu_laden) or land == "HE":
@@ -197,7 +228,7 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
                     print(f"  {i}/{len(zu_laden)} Kacheln geladen", flush=True)
     index_datei.write_text(json.dumps(index, indent=1))
     meta = {
-        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HH": HH_CKAN, "NW": NW_BASIS}[land],
+        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HH": HH_CKAN, "NW": NW_BASIS, "NI": NI_BUCKET}[land],
         "kacheln": sorted(auswahl),
         "stand": max(k["stand"] for k in auswahl.values()),
         "vollstaendig": not limit,
