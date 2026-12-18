@@ -15,6 +15,7 @@ Funktion, Dachform, Höhen. Abgleich über den Hash wie bei den Flurstücken.
 from __future__ import annotations
 
 import gzip
+import html
 import json
 import os
 import re
@@ -51,16 +52,24 @@ NI_BUCKET = "https://lod2.s3.eu-de.cloud-object-storage.appdomain.cloud/"
 # Sachsen: öffentliche Nextcloud-Freigabe des GeoSN (Batch-Download auf geodaten.sachsen.de), rund 4.900 ZIPs
 # je Kachel 2 × 2 km, CityGML 1.0, UTM33. Die Liste mit Datum und Größe liefert ein WebDAV-PROPFIND.
 SN_DAV = "https://geocloud.landesvermessung.sachsen.de/public.php/dav/files/AyJqXpJAZJXomCb/"
+# Sachsen-Anhalt: ATOM-Feed des LVermGeo, je Gemeinde ein ZIP (UTM32), dl-de/by-2.0. Achtung: nicht im
+# AdV-CityGML, sondern im INSPIRE-Schema (bu-core3d) mit nur einem Volumenkörper je Gebäude bzw. Gebäudeteil,
+# ohne Dachform, Funktion und Höhenangaben: Grundriss, Boden- und Firsthöhe werden aus dem Körper abgeleitet.
+ST_BASIS = "https://geodatenportal.sachsen-anhalt.de/arcgisinspire/rest/directories/web/INSPIRE_ALKIS/ALKIS_LOD2_BU/"
+GML32 = "{http://www.opengis.net/gml/3.2}"
+BU3D = "{http://inspire.ec.europa.eu/schemas/bu-core3d/4.0}"
+BUBASE = "{http://inspire.ec.europa.eu/schemas/bu-base/4.0}"
 # Rheinland-Pfalz: Massen-Download des LVermGeo, Metalink-Datei mit allen GML-Kacheln (2 × 2 km, UTM32),
 # dl-de/by-2.0. Gespeichert gzip-komprimiert wie NW.
 RP_META4 = "https://geobasis-rlp.de/data/geb3dlo/current/meta4/geb3dlo_gml_07.meta4"
 # Mecklenburg-Vorpommern: ATOM-Feed des LAIV, rund 6.300 ZIPs (je Kachel 2 × 2 km, CityGML 1.0, UTM33), CC BY 4.0
 MV_ATOM = "https://www.geodaten-mv.de/dienste/gebaeude_atom?type=dataset&id=8397b554-5cb9-4274-8be8-c20490d9a6e8"
-SRID = {"BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832, "NI": 25832, "MV": 25833, "SN": 25833, "RP": 25832}
+SRID = {"BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832, "NI": 25832, "MV": 25833, "SN": 25833, "RP": 25832, "ST": 25832}
 QUELLENANGABE = {
     "BE": "Geoportal Berlin / 3D-Gebäudemodelle LoD2, dl-de/zero-2.0",
     "BB": "GeoBasis-DE/LGB, dl-de/by-2.0 (www.govdata.de/dl-de/by-2-0)",
     "HH": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), 3D-Gebäudemodell LoD2-DE, dl-de/by-2.0",
+    "ST": "© GeoBasis-DE / LVermGeo ST, 3D-Gebäudemodell LoD2 (INSPIRE, ohne Gebäudefunktion und Dachform: GRZ zählt alle Gebäude als Hauptanlagen), dl-de/by-2.0",
     "RP": "©GeoBasis-DE / LVermGeoRP (2026), 3D-Gebäudemodell LoD2, dl-de/by-2.0",
     "SN": "GeoSN (Landesamt für Geobasisinformation Sachsen), 3D-Stadtmodell LoD2, dl-de/by-2.0",
     "MV": "© GeoBasis-DE/M-V (2026), 3D-Gebäudedaten LoD2, CC BY 4.0",
@@ -99,6 +108,14 @@ def kachelliste(client: httpx.Client, land: str) -> dict[str, dict]:
         return {u.rsplit("/", 1)[1]: {"url": u, "stand": stand, "groesse": None} for u in urls}
     if land == "SN":
         return _sn_kacheln(client)
+    if land == "ST":
+        r = client.get(ST_BASIS + "datasetlod2.xml")
+        r.raise_for_status()
+        stand = re.search(r"<updated>(\d{4}-\d\d-\d\d)", r.text).group(1)
+        namen = sorted(set(html.unescape(n) for n in re.findall(r'href="(Buildings3D_[^"]+\.zip)"', r.text)))
+        if not namen:
+            raise RuntimeError(f"Keine LoD2-Pakete im Feed {ST_BASIS}datasetlod2.xml (Aufbau geändert?)")
+        return {n: {"url": ST_BASIS + urllib.parse.quote(n), "stand": stand, "groesse": None} for n in namen}
     if land == "RP":
         r = client.get(RP_META4)
         r.raise_for_status()
@@ -272,7 +289,7 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
                     print(f"  {i}/{len(zu_laden)} Kacheln geladen", flush=True)
     index_datei.write_text(json.dumps(index, indent=1))
     meta = {
-        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HH": HH_CKAN, "NW": NW_BASIS, "NI": NI_BUCKET, "MV": MV_ATOM, "SN": SN_DAV, "RP": RP_META4}[land],
+        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HH": HH_CKAN, "NW": NW_BASIS, "NI": NI_BUCKET, "MV": MV_ATOM, "SN": SN_DAV, "RP": RP_META4, "ST": ST_BASIS}[land],
         "kacheln": sorted(auswahl),
         "stand": max(k["stand"] for k in auswahl.values()),
         "vollstaendig": not limit,
@@ -433,6 +450,18 @@ def gebaeude_lesen(zip_pfad: str) -> list[tuple[str, str, str, str | None]]:
                             zeilen.append(_gebaeude(b, kachel))
                         el.clear()
 
+    if Path(zip_pfad).name.startswith("Buildings3D_"):
+        with zipfile.ZipFile(zip_pfad) as z:
+            for n in z.namelist():
+                if n.endswith(".gml"):
+                    with z.open(n) as f:
+                        for _, el in ET.iterparse(f):
+                            if el.tag == GML32 + "featureMember":
+                                b = el.find(BU3D + "Building")
+                                if b is not None:
+                                    zeilen.append(_inspire_gebaeude(b, Path(zip_pfad).stem))
+                                el.clear()
+        return zeilen
     if zip_pfad.endswith(".gml.gz"):
         with gzip.open(zip_pfad) as f:
             for _, el in ET.iterparse(f):
@@ -455,6 +484,83 @@ def gebaeude_lesen(zip_pfad: str) -> list[tuple[str, str, str, str | None]]:
     with zipfile.ZipFile(zip_pfad) as z:
         lesen(z, Path(zip_pfad).stem)
     return zeilen
+
+
+def _inspire_teil(el: ET.Element) -> dict:
+    """Ein Gebäude oder Gebäudeteil im INSPIRE-Schema: nur ein Volumenkörper. Grundriss = waagerechte Flächen
+    auf der untersten Höhe, sonst konvexe Hülle aller Punkte."""
+    ringe_alle = []
+    for g in el.findall(BU3D + "geometry3DLoD3") + el.findall(BU3D + "geometry3DLoD2"):
+        for ring in g.iter(GML32 + "LinearRing"):
+            pl = ring.find(GML32 + "posList")
+            if pl is not None and pl.text:
+                w = [float(x) for x in pl.text.split()]
+                pts = [tuple(w[i:i + 3]) for i in range(0, len(w) - 2, 3)]
+                if len(pts) >= 4:
+                    ringe_alle.append(pts)
+    punkte = [p for r in ringe_alle for p in r]
+    if not punkte:
+        return {"id": el.get(GML32 + "id"), "funktion": None, "dachform": None, "hoehe": None, "flaeche": 0.0,
+                "boden_nhn": None, "first_nhn": None, "grundriss_aus_dach": False, "grundriss_aus_waenden": False,
+                "_lod1": False, "_polygone": []}
+    z_min, z_max = min(p[2] for p in punkte), max(p[2] for p in punkte)
+    polygone, flaeche = [], 0.0
+    for r in ringe_alle:
+        if all(abs(p[2] - z_min) < 0.05 for p in r):
+            a = abs(sum(r[j][0] * r[j + 1][1] - r[j + 1][0] * r[j][1] for j in range(len(r) - 1))) / 2
+            if a > 0.01:
+                polygone.append([r])
+                flaeche += a
+    aus_huelle = not polygone
+    if aus_huelle:
+        ring = _huelle(punkte)
+        if ring:
+            polygone = [[ring]]
+            flaeche = abs(sum(ring[j][0] * ring[j + 1][1] - ring[j + 1][0] * ring[j][1] for j in range(len(ring) - 1))) / 2
+    return {
+        "id": el.get(GML32 + "id"),
+        "funktion": None,
+        "dachform": None,
+        "hoehe": round(z_max - z_min, 2),
+        "flaeche": round(flaeche, 2),
+        "boden_nhn": round(z_min, 2),
+        "first_nhn": round(z_max, 2),
+        "grundriss_aus_dach": False,
+        "grundriss_aus_waenden": aus_huelle,
+        "_lod1": False,
+        "_polygone": polygone,
+    }
+
+
+def _inspire_gebaeude(b: ET.Element, kachel: str) -> tuple[str, str, str, str | None]:
+    haupt = _inspire_teil(b)
+    teile = [_inspire_teil(p) for c in b.findall(BUBASE + "parts") for p in c.findall(BU3D + "BuildingPart")]
+    alle = [haupt] + teile
+    polygone = [p for t in alle for p in t.pop("_polygone")]
+    for t in alle:
+        t.pop("_lod1")
+
+    def extrem(feld, fn):
+        werte = [t[feld] for t in alle if t[feld] is not None]
+        return fn(werte) if werte else None
+
+    boden, first = extrem("boden_nhn", min), extrem("first_nhn", max)
+    attr = {
+        "funktion": None,
+        "dachform": None,
+        "hoehe": round(first - boden, 2) if boden is not None and first is not None else None,
+        "boden_nhn": boden,
+        "first_nhn": first,
+        "grundriss_aus_dach": False,
+        "grundriss_aus_waenden": any(t["grundriss_aus_waenden"] for t in alle),
+        "generisch": {},
+        "nur_volumenkoerper": True,
+        "teile": [{k: v for k, v in t.items() if not k.startswith("grundriss_aus")} for t in teile],
+    }
+    gid = b.get(GML32 + "id")
+    if gid and gid.startswith("DEST_DEST"):
+        gid = gid[5:]  # wie in den übrigen Ländern: DEST… statt DEST_DEST…
+    return gid, kachel, json.dumps(attr, ensure_ascii=False, sort_keys=True), (_wkt(polygone) if polygone else None)
 
 
 def _gebaeude(b: ET.Element, kachel: str) -> tuple[str, str, str, str | None]:
