@@ -147,11 +147,10 @@ WITH bestand AS (
     UNION ALL SELECT 'bplan', land, count(*), count(*) FILTER (WHERE stand = 'festgesetzt') || ' festgesetzt'
       FROM bplan.plan WHERE gueltig_bis IS NULL GROUP BY land
 ), lauf AS (
-    SELECT DISTINCT ON (quelle, land) quelle, land, stichtag, beendet, quellenangabe, bemerkung,
-           (SELECT count(*) FROM meta.import_lauf x WHERE x.quelle = l.quelle AND x.land = l.land AND x.status = 'ok' AND coalesce(x.bemerkung, '') NOT LIKE '%verworfen%') AS laeufe
+    SELECT DISTINCT ON (quelle, land) quelle, land, stichtag, beendet, quellenangabe, bemerkung
     FROM meta.import_lauf l WHERE status = 'ok' ORDER BY quelle, land, id DESC
 )
-SELECT b.land, b.quelle, b.anzahl, b.stand_daten, l.stichtag::text AS abruf, l.beendet, l.quellenangabe, l.laeufe
+SELECT b.land, b.quelle, b.anzahl, b.stand_daten, l.stichtag::text AS abruf, l.beendet, l.quellenangabe
 FROM bestand b LEFT JOIN lauf l USING (quelle, land)`;
 
 
@@ -304,8 +303,7 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
                     {a.quelle === "bplan" && z.stand_daten && <div>{z.stand_daten}</div>}
                     {ZELLE[`${l.kuerzel}:${a.quelle}`] && <div className="klein">{ZELLE[`${l.kuerzel}:${a.quelle}`]}</div>}
                     {a.quelle === "alkis_flurstuecke" && z.stand_daten && <div>jüngste Fortführung {datum(z.stand_daten)}</div>}
-                    <div className="klein">abgerufen {datum(z.abruf)}, importiert {zeit(z.beendet)}</div>
-                    {z.laeufe > 1 && <div className="klein">{z.laeufe} Importläufe (Historie)</div>}
+                    <div className="klein">Stand {datum(z.abruf)} · importiert {zeit(z.beendet)}</div>
                     <OnlineStand o={onlineMap.get(`${l.kuerzel}:${a.quelle}`)} adressen={a.quelle === "adressen"} />
                     {f ? <Balken f={f} /> : hinweis && <div className="klein">{hinweis}</div>}
                   </td>

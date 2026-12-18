@@ -59,10 +59,14 @@ const ampel = (ist: number | null | undefined, zul: number | null | undefined) =
   ist == null || zul == null ? null : ist > zul ? "darueber" : ist >= 0.8 * zul ? "nahe" : "reserve";
 const datum = (d: string | null | undefined) => (d ? new Date(d).toLocaleDateString("de-DE") : "–");
 
+const LUFTBILD_AB = 13;
+
 export default function Karte() {
   const container = useRef<HTMLDivElement>(null);
+  const gewaehlt = useRef<string | null>(null);
+  const startHash = useRef<string | null>(null);
   const karte = useRef<MlMap | null>(null);
-  const [zoom, setZoom] = useState(10);
+  const [zoom, setZoom] = useState(6);
   const [brwSichtbar, setBrwSichtbar] = useState(false);
   const [abgleichSichtbar, setAbgleichSichtbar] = useState(false);
   const [luftbildSichtbar, setLuftbildSichtbar] = useState(false);
@@ -92,12 +96,16 @@ export default function Karte() {
   useEffect(() => {
     if (!container.current) return;
     // Startposition aus der URL (#zoom/breite/länge), damit Links auf eine Stelle zeigen können
-    const [z, lat, lng] = window.location.hash.slice(1).split("/").map(Number);
-    const ausHash = [z, lat, lng].every(Number.isFinite);
+    // Beim ersten Aufruf merken: Beim zweiten Durchlauf (React-Entwicklungsmodus) hat die erste Karte die URL
+    // schon überschrieben
+    startHash.current ??= window.location.hash;
+    const [z, lat, lng] = startHash.current.slice(1).split("/").map(Number);
+    const ausHash = [z, lat, lng].every(Number.isFinite) && z > 0;
     const map = new maplibregl.Map({
       container: container.current,
-      center: ausHash ? [lng, lat] : [13.4, 52.48],
-      zoom: ausHash ? z : 10,
+      // ohne Position in der URL: ganz Deutschland
+      ...(ausHash ? { center: [lng, lat] as [number, number], zoom: z }
+        : { bounds: [5.87, 47.27, 15.04, 55.06] as [number, number, number, number], fitBoundsOptions: { padding: 20 } }),
       maxZoom: 20,
       hash: true, // Position laufend in die URL schreiben, z. B. #17/52.57/13.43
       style: {
@@ -145,9 +153,9 @@ export default function Karte() {
         layers: [
           { id: "hintergrund", type: "background", paint: { "background-color": "#eef0f2" } },
           { id: "basemap", type: "raster", source: "basemap" },
-          { id: "luftbild", type: "raster", source: "luftbild", layout: { visibility: "none" } },
-          { id: "luftbild_he", type: "raster", source: "luftbild_he", layout: { visibility: "none" } },
-          { id: "luftbild_be", type: "raster", source: "luftbild_be", layout: { visibility: "none" } },
+          { id: "luftbild", type: "raster", source: "luftbild", minzoom: LUFTBILD_AB, layout: { visibility: "none" } },
+          { id: "luftbild_he", type: "raster", source: "luftbild_he", minzoom: LUFTBILD_AB, layout: { visibility: "none" } },
+          { id: "luftbild_be", type: "raster", source: "luftbild_be", minzoom: LUFTBILD_AB, layout: { visibility: "none" } },
           // Nicht geladene Bundesländer verblassen
           // ladbar: hell; offen ohne Pipeline: grau; kostenpflichtig: grau mit roter Schraffur
           { id: "laender-verblasst", type: "fill", source: "laender", filter: ["!", ["get", "geladen"]],
@@ -212,9 +220,11 @@ export default function Karte() {
     map.addControl(new maplibregl.NavigationControl(), "top-right");
     map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
     map.on("zoom", () => setZoom(map.getZoom()));
+    setZoom(map.getZoom());
     map.on("mousemove", "flurstuecke-flaeche", () => (map.getCanvas().style.cursor = "pointer"));
     map.on("mouseleave", "flurstuecke-flaeche", () => (map.getCanvas().style.cursor = ""));
     const waehlen = async (id: string | number, hinzoomen = false) => {
+      gewaehlt.current = String(id);
       setLaedt(true);
       try {
         const r = await fetch(`/api/flurstueck/${id}`);
@@ -244,10 +254,22 @@ export default function Karte() {
     waehlenRef.current = waehlen;
     map.on("click", "flurstuecke-flaeche", (e) => {
       const id = e.features?.[0]?.id;
-      if (id != null) waehlen(id);
+      if (id == null) return;
+      // Klick auf das schon gewählte Flurstück hebt die Auswahl auf
+      if (String(id) === gewaehlt.current) {
+        gewaehlt.current = null;
+        setDaten(null);
+        (map.getSource("auswahl") as GeoJSONSource).setData({ type: "FeatureCollection", features: [] });
+        const url = new URL(window.location.href);
+        url.searchParams.delete("flurstueck");
+        window.history.replaceState(null, "", url);
+        return;
+      }
+      waehlen(id);
     });
     const start = new URLSearchParams(window.location.search).get("flurstueck");
-    if (start && /^\d+$/.test(start)) map.once("load", () => waehlen(start, !ausHash));
+    // nicht auf "load" warten: das kommt erst, wenn alle Kacheln da sind (bei ganz Deutschland dauert das)
+    if (start && /^\d+$/.test(start)) map.once("style.load", () => waehlen(start, !ausHash));
     karte.current = map;
     // Beim Ende des Stil-Ladens den aktuellen Stand der Ebenen-Schalter anwenden (nicht den beim Start)
     map.once("load", () => ebenenRef.current());
@@ -326,8 +348,11 @@ export default function Karte() {
           <label>
             <input type="checkbox" checked={brwSichtbar} onChange={(e) => setBrwSichtbar(e.target.checked)} /> Bodenrichtwertzonen
           </label>
-          <label>
-            <input type="checkbox" checked={luftbildSichtbar} onChange={(e) => setLuftbildSichtbar(e.target.checked)} /> Luftbild (BE/BB/HE)
+          {/* Luftbilder erst ab Stadtteil-Ebene; die Wahl bleibt beim Herauszoomen erhalten */}
+          <label className={zoom < LUFTBILD_AB ? "aus" : undefined}
+                 title={zoom < LUFTBILD_AB ? "Zum Anzeigen näher heranzoomen" : undefined}>
+            <input type="checkbox" checked={luftbildSichtbar} disabled={zoom < LUFTBILD_AB}
+                   onChange={(e) => setLuftbildSichtbar(e.target.checked)} /> Luftbild
           </label>
           <label>
             <input type="checkbox" checked={abgleichSichtbar} onChange={(e) => setAbgleichSichtbar(e.target.checked)} /> GRZ-Abgleich
@@ -377,7 +402,7 @@ export default function Karte() {
               <>
                 {daten.alternativen.length > 0 ? (
                   <>
-                    {/* Mehrere Bodenrichtwerte auf derselben Fläche: keiner wird automatisch gewählt  */}
+                    {/* Mehrere Bodenrichtwerte auf derselben Fläche: keiner wird automatisch gewählt */}
                     <div className="gross">
                       {euro(Math.min(...daten.alternativen.map((a) => a.bodenwert)))} bis{" "}
                       {euro(Math.max(...daten.alternativen.map((a) => a.bodenwert)))}

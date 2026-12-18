@@ -110,3 +110,4 @@ table.alternativen td:last-child { text-align: right; white-space: nowrap; }
 .update-hinweis code { font-size: 11px; background: #f3f4f6; padding: 1px 3px; border-radius: 3px; }
 .update-hinweis button { position: absolute; top: 4px; right: 6px; border: 0; background: none; font-size: 18px; cursor: pointer; color: #5b6b7c; }
 @media print { .update-hinweis { display: none; } }
+.ebenen label.aus { color: #9ca3af; cursor: help; }
