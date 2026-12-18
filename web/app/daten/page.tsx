@@ -6,6 +6,7 @@ import { datenOrdner, pool } from "@/lib/db";
 import { laeuft as importerLaeuft, pipelines } from "@/lib/pipeline";
 import Aktualisieren from "./Aktualisieren";
 import Knoepfe from "./Knoepfe";
+import { versionInfo } from "@/lib/version";
 
 // Fortschritt laufender Downloads und Importe aus den Logdateien (logs/<land>_<art>…log, in den letzten 5 Minuten geschrieben)
 const LOG_ART: Record<string, Art> = {
@@ -184,6 +185,7 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
   // Pipeline-Knöpfe nur für vertrauenswürdige Absender, sonst ausgegraut (x-grundriss-lokal setzt der Proxy, siehe GRUNDRISS_AKTIONEN)
   const vonHier = (await headers()).get("x-grundriss-lokal") === "1";
   const importAktiv = importerLaeuft();
+  const version = await versionInfo();
   const gesperrt = importAktiv || !vonHier;
   const laufend = fortschritte(importAktiv);
   const rohHinweis = (land: string, quelle: Art, abruf: string | null) => {
@@ -211,7 +213,9 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
       <h1>Lokaler Datenbestand</h1>
       <p className="klein">
         Je Land: Anzahl der aktuellen Objekte, Datenstand und Zeitpunkt des letzten Imports. Datenbank: {groesse.rows[0].g}.
-        Stand der Seite: {zeit(new Date())}.
+        Stand der Seite: {zeit(new Date())}. Grundriss-Version: {version.installiert}
+        {version.update ? <> · <strong>neue Version {version.neueste} verfügbar</strong> (Update: <code>docker compose pull &amp;&amp; docker compose up -d</code>)</>
+          : version.geprueft && version.neueste ? " (aktuell)" : ""}.
       </p>
       <p className="klein">
         Leere Felder: {nochNicht} = Daten sind (vermutlich) offen, die Pipeline dafür fehlt noch ·

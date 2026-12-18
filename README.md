@@ -67,7 +67,8 @@ docker compose pull && docker compose up -d
 ```
 
 Beim Start einer neuen Version sichert Grundriss zuerst `config/` nach `config/backups/` und wendet dann die
-Datenbank-Migrationen automatisch an. Eine bestimmte Version hältst du mit `GRUNDRISS_VERSION=0.1.0` in der `.env` fest.
+Datenbank-Migrationen automatisch an. Ob es eine neuere Version gibt, zeigt die Oberfläche unten links und auf der Seite
+`/daten` an (Abfrage bei GitHub alle 6 Stunden, abschaltbar mit `GRUNDRISS_UPDATE_PRUEFEN=aus`). Eine bestimmte Version hältst du mit `GRUNDRISS_VERSION=0.1.0` in der `.env` fest.
 
 ### Befehle im Container
 
