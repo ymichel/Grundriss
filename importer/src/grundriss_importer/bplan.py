@@ -1,4 +1,4 @@
-"""Bebauungspläne (Geltungsbereiche) für Berlin und Brandenburg, mit Historie.
+"""Bebauungspläne (Geltungsbereiche) je Land, mit Historie (Berlin, Brandenburg, Hamburg über WFS; Hessen siehe bplan_he).
 
 Beide Dienste liefern GeoJSON in EPSG:25833. Die Festsetzungen selbst (GRZ, GFZ, Baugebiet) stehen
 nur in den Planurkunden; maschinenlesbare XPlanung-Daten gibt es für BE und BB nicht flächendeckend.
@@ -18,16 +18,19 @@ from .wfs import WfsQuelle
 
 QUELLE = "bplan"
 BE_URL = "https://gdi.berlin.de/services/wfs/bplan"
+HH_URL = "https://geodienste.hamburg.de/HH_WFS_Bebauungsplaene"
 BB_URL = "https://plis-bb.de/plisproject/inspire/index.php/geoserver/bebauungsplaene_rechtswirksam_wfs/wfs"
 EBENEN = {
     "BE": {"festgesetzt": "bplan:b_bp_fs", "im_verfahren": "bplan:a_bp_iv", "ausser_kraft": "bplan:c_bp_ak"},
     "BB": {"festgesetzt": "bebauungsplaene_rechtswirksam_wfs:bp_rechtswirksam_flaechen"},
+    "HH": {"festgesetzt": "app:hh_hh_festgestellt", "im_verfahren": "app:prosin_imverfahren"},
 }
-URL = {"BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE}
+URL = {"BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE, "HH": HH_URL}
 QUELLENANGABE = {
     "BE": "Geoportal Berlin / Bebauungspläne, dl-de/zero-2.0",
     "BB": "Gemeinsame Landesplanungsabteilung Berlin-Brandenburg / PLIS, rechtswirksame Bebauungspläne, dl-de/by-2.0",
     "HE": bplan_he.QUELLENANGABE,
+    "HH": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), Bebauungspläne, dl-de/by-2.0",
 }
 
 # Felder je Land -> (name, art, festgesetzt_am, gemeinde, inhalt, dokument_url) als SQL über a = attribute
@@ -37,6 +40,10 @@ SPALTEN = {
     "BB": """coalesce(a->>'bp_bez', a->>'bp_id'), a->>'bp_t_part',
              to_date(nullif(coalesce(a->>'bp_dat_bek', a->>'bp_dat_aag'), ''), 'DD.MM.YYYY'), a->>'gemname',
              concat_ws(', ', a->>'bp_t_haupt', nullif(a->>'bp_t_vart', a->>'bp_t_haupt')), NULL""",
+    "HH": """coalesce(a->>'geltendes_planrecht', a->>'plan'),
+             CASE WHEN a->>'_stand' = 'im_verfahren' THEN 'im Verfahren' ELSE 'Bebauungsplan' END,
+             nullif(a->>'feststellungsdatum', '')::date, 'Hamburg', NULL,
+             coalesce(a->>'planrecht', a->>'hotlink_iv')""",
     # Gemeinde: aus dem Dienst, sonst aus dem Flurstück unter dem Planmittelpunkt
     "HE": """a->>'_name', a->>'_typ', (a->>'_datum')::date,
              coalesce(a->>'_gemeinde', (SELECT f.gemeinde FROM alkis.flurstueck_aktuell f WHERE f.land = 'HE'
@@ -59,6 +66,9 @@ def _schluessel(land: str, stand: str, f: dict) -> str:
     a = f["properties"]
     if land == "BE":
         return a.get("gisid") or f"{stand}:{a.get('planid')}"
+    if land == "HH":
+        # Pläne im Verfahren haben nur eine laufende Nummer als ID, der Planname ist stabiler
+        return f.get("id") if stand == "festgesetzt" else f"im_verfahren:{a.get('plan')}"
     return f"{a.get('bp_id')}:{a.get('bp_id_vs') or ''}:{f.get('id', '')}"
 
 
@@ -79,7 +89,8 @@ def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum:
         _he_staging(conn, basis)
         return _abgleichen(conn, land, abrufdatum, basis)
     for stand, typ in EBENEN[land].items():
-        q = WfsQuelle(url=URL[land], typename=typ, sort_by=None, seitengroesse=5000)
+        q = WfsQuelle(url=URL[land], typename=typ, sort_by=None, seitengroesse=5000,
+                      json_typ="application/geo+json" if land == "HH" else "application/json")
         print(f"{land} {stand}: {typ}", flush=True)
         wfs.herunterladen(q, basis / stand)
         ordner[stand] = basis / stand

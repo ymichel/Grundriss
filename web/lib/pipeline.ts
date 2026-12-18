@@ -20,8 +20,8 @@ export function pipelines(land: string): Art[] {
   const arten: Art[] = [];
   if (["BE", "BB", ...VEREINFACHT].includes(land)) arten.push("alkis_flurstuecke", "adressen");
   if (["BE", "BB", "HE", "NI"].includes(land)) arten.push("boris");
-  if (["BE", "BB", "HE"].includes(land)) arten.push("lod2");
-  if (["BE", "BB", "HE"].includes(land)) arten.push("bplan");
+  if (["BE", "BB", "HE", "HH"].includes(land)) arten.push("lod2");
+  if (["BE", "BB", "HE", "HH"].includes(land)) arten.push("bplan");
   return arten;
 }
 

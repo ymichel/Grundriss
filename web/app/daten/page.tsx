@@ -314,6 +314,21 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
           </tbody>
         ))}
       </table>
+
+      <h2 id="quellen">Quellen je Land</h2>
+      <p className="klein">Die geladenen Daten stammen von den Vermessungsverwaltungen, Gutachterausschüssen und Planungsbehörden
+        der Länder. Quellenvermerk und Lizenz je Datenart:</p>
+      <table className="quellen">
+        <tbody>
+          {alle.filter((l) => hatWas(l.kuerzel)).map((l) => (
+            <tr key={l.kuerzel}>
+              <th>{l.name}</th>
+              <td>{ARTEN.map((a) => zelle.get(`${l.kuerzel}:${a.quelle}`)).filter((z) => z?.quellenangabe)
+                .map((z) => <div key={z!.quelle} className="klein"><strong>{ARTEN.find((a) => a.quelle === z!.quelle)?.titel}:</strong> {z!.quellenangabe}</div>)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </main>
   );
 }

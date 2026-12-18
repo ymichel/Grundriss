@@ -143,15 +143,14 @@ export default function Karte() {
           },
           flurstuecke: {
             type: "vector", url: `${MARTIN}/flurstuecke`,
-            attribution: "Flurstücke: Geoportal Berlin (dl-de/zero-2.0), © GeoBasis-DE/LGB (dl-de/by-2.0), HVBG Hessen (bearbeitet)",
+            // Flurstücke, Bodenrichtwerte und Gebäude kommen je Land aus anderer Quelle: Vermerke stehen auf /daten
+            attribution: 'Flurstücke, Bodenrichtwerte, Gebäude: amtliche Daten der Länder, <a href="/daten#quellen">Quellen je Land</a>',
           },
           brw: {
             type: "vector", url: `${MARTIN}/brw`,
-            attribution: "Bodenrichtwerte: Gutachterausschüsse Berlin (dl-de/zero-2.0), Brandenburg (© GeoBasis-DE/LGB, dl-de/by-2.0) und Hessen (BORIS Hessen, bearbeitet)",
           },
           gebaeude: {
             type: "vector", url: `${MARTIN}/gebaeude`,
-            attribution: "Gebäude LoD2: Geoportal Berlin (dl-de/zero-2.0), © GeoBasis-DE/LGB (dl-de/by-2.0)",
           },
           abgleich: { type: "vector", url: `${MARTIN}/grz_abgleich` },
           auswahl: { type: "geojson", data: { type: "FeatureCollection", features: [] } },

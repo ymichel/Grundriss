@@ -1,4 +1,4 @@
-"""3D-Gebäudemodelle LoD2 (CityGML, AdV-Profil) für Berlin und Brandenburg, mit Historie.
+"""3D-Gebäudemodelle LoD2 (CityGML, AdV-Profil) je Land, mit Historie.
 
 Berlin:      925 Kacheln 1 × 1 km aus dem Atom-Feed https://gdi.berlin.de/data/a_lod2/atom/, dl-de/zero-2.0
 Brandenburg: rund 19.300 Kacheln aus https://data.geobasis-bb.de/geobasis/daten/3d_gebaeude/lod2_gml/,
@@ -39,10 +39,13 @@ BB_LISTE = "https://data.geobasis-bb.de/geobasis/daten/3d_gebaeude/lod2_gml/"
 # Hessen: Downloadcenter „Geodaten online“ der HVBG, je Kreis ein Paket (ZIP in ZIP, darin eine große GML, UTM32)
 HE_REST = "https://gds.hessen.de/INTERSHOP/rest/WFS/HLBG-Geodaten-Site/-/downloadcenter?path="
 HE_PFAD = "3D-Daten/3D-Gebäudemodelle/3D-Gebäudemodelle LoD2"
-SRID = {"BE": 25833, "BB": 25833, "HE": 25832}
+# Hamburg: ein Gesamtpaket (ZIP mit rund 800 GML-Kacheln 1 × 1 km, UTM32) im Transparenzportal, neueste Fassung per CKAN-API
+HH_CKAN = "https://suche.transparenz.hamburg.de/api/3/action/package_search"
+SRID = {"BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832}
 QUELLENANGABE = {
     "BE": "Geoportal Berlin / 3D-Gebäudemodelle LoD2, dl-de/zero-2.0",
     "BB": "GeoBasis-DE/LGB, dl-de/by-2.0 (www.govdata.de/dl-de/by-2-0)",
+    "HH": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), 3D-Gebäudemodell LoD2-DE, dl-de/by-2.0",
     "HE": "Hessische Verwaltung für Bodenmanagement und Geoinformation (HVBG), 3D-Gebäudemodelle LoD2, frei nach § 18 HVGG, Daten bearbeitet",
 }
 
@@ -76,6 +79,8 @@ def kachelliste(client: httpx.Client, land: str) -> dict[str, dict]:
         return {u.rsplit("/", 1)[1]: {"url": u, "stand": stand, "groesse": None} for u in urls}
     if land == "HE":
         return _he_pakete(client)
+    if land == "HH":
+        return _hh_paket(client)
     r = client.get(BB_LISTE)
     r.raise_for_status()
     kacheln = {}
@@ -86,6 +91,23 @@ def kachelliste(client: httpx.Client, land: str) -> dict[str, dict]:
     if not kacheln:
         raise RuntimeError(f"Keine Kacheln unter {BB_LISTE} gefunden (Seitenaufbau geändert?)")
     return kacheln
+
+
+def _hh_paket(client: httpx.Client) -> dict[str, dict]:
+    """Neueste Fassung des Hamburger Gesamtpakets (Stand steht im Dateinamen)."""
+    r = client.get(HH_CKAN, params={"q": "3D-Gebäudemodell LoD2-DE Hamburg", "rows": 10})
+    r.raise_for_status()
+    kandidaten = []
+    for p in r.json()["result"]["results"]:
+        for res in p["resources"]:
+            m = re.search(r"/(LoD2-DE_HH_(\d{4}-\d\d-\d\d)\.zip)$", res.get("url") or "")
+            if m:
+                url = res["url"].replace("://daten-hamburg.de/", "://www.daten-hamburg.de/")
+                kandidaten.append((m.group(2), m.group(1), url, res.get("size")))
+    if not kandidaten:
+        raise RuntimeError("Kein LoD2-Paket im Transparenzportal Hamburg gefunden (Aufbau geändert?)")
+    stand, name, url, groesse = max(kandidaten)
+    return {name: {"url": url, "stand": stand, "groesse": groesse}}
 
 
 def _he_pakete(client: httpx.Client) -> dict[str, dict]:
@@ -162,7 +184,7 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
                     print(f"  {i}/{len(zu_laden)} Kacheln geladen", flush=True)
     index_datei.write_text(json.dumps(index, indent=1))
     meta = {
-        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD}[land],
+        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HH": HH_CKAN}[land],
         "kacheln": sorted(auswahl),
         "stand": max(k["stand"] for k in auswahl.values()),
         "vollstaendig": not limit,
@@ -290,6 +312,15 @@ def _wkt(polygone: list) -> str:
     return "MULTIPOLYGON(" + ",".join(teile) + ")"
 
 
+def _aufgaben(datei: str) -> list[str]:
+    """Ein Paket mit vielen GML-Kacheln (Hamburg) wird je Kachel verteilt: „pfad::name“."""
+    with zipfile.ZipFile(datei) as z:
+        gml = [n for n in z.namelist() if n.endswith((".gml", ".xml"))]
+        if len(gml) > 1 and not any(n.lower().endswith(".zip") for n in z.namelist()):
+            return [f"{datei}::{n}" for n in gml]
+    return [datei]
+
+
 def gebaeude_lesen(zip_pfad: str) -> list[tuple[str, str, str, str | None]]:
     """(gebaeude_id, kachel, attribute-JSON, WKT) aller Gebäude einer Kachel.
 
@@ -312,6 +343,16 @@ def gebaeude_lesen(zip_pfad: str) -> list[tuple[str, str, str, str | None]]:
                             zeilen.append(_gebaeude(b, kachel))
                         el.clear()
 
+    if "::" in zip_pfad:
+        pfad, name = zip_pfad.split("::", 1)
+        with zipfile.ZipFile(pfad) as z, z.open(name) as f:
+            for _, el in ET.iterparse(f):
+                if el.tag == CORE + "cityObjectMember":
+                    b = el.find(BLDG + "Building")
+                    if b is not None:
+                        zeilen.append(_gebaeude(b, Path(name).stem))
+                    el.clear()
+        return zeilen
     with zipfile.ZipFile(zip_pfad) as z:
         lesen(z, Path(zip_pfad).stem)
     return zeilen
@@ -352,7 +393,7 @@ def _gebaeude(b: ET.Element, kachel: str) -> tuple[str, str, str, str | None]:
 # --------------------------------------------------------------------------- Import
 
 def staging_laden(conn: psycopg.Connection, spiegel: Path, kacheln: list[str], arbeiter: int | None = None) -> int:
-    dateien = [str(spiegel / k) for k in kacheln]
+    dateien = [a for k in kacheln for a in _aufgaben(str(spiegel / k))]
     n = 0
     with conn.cursor() as cur:
         cur.execute("TRUNCATE staging.lod2")

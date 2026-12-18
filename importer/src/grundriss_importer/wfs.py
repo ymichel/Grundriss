@@ -28,6 +28,7 @@ class WfsQuelle:
     srs: str = "urn:ogc:def:crs:EPSG::25833"
     seitengroesse: int = 10_000
     format: str = "json"    # "json" (GeoJSON) oder "gml" (Dienst ohne GeoJSON)
+    json_typ: str = "application/json"  # manche Dienste (deegree) kennen nur application/geo+json
 
     @property
     def endung(self) -> str:
@@ -113,7 +114,7 @@ def herunterladen(q: WfsQuelle, ziel: Path, limit: int | None = None) -> dict:
             if q.sort_by:
                 extra["SORTBY"] = q.sort_by
             if q.format == "json":
-                extra["OUTPUTFORMAT"] = "application/json"
+                extra["OUTPUTFORMAT"] = q.json_typ
             # Manche Dienste (Rheinland-Pfalz) liefern unter Last einzelne Seiten leer, mit Status 200: wiederholen
             for versuch in range(1, 7):
                 r = _get(client, q.url, _params(q, **extra))
