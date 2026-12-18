@@ -385,7 +385,7 @@ export default function Karte() {
 
       <aside className="leiste">
         <h1>Grundstücks-Steckbrief</h1>
-        {!f && <p className="hinweis">Auf ein Flurstück in der Karte klicken (Berlin, Brandenburg oder Hessen, ab Zoomstufe 14).</p>}
+        {!f && <p className="hinweis">Adresse suchen oder ab Zoomstufe 14 auf ein Flurstück in einem geladenen Land (blau umrandet) klicken.</p>}
         {laedt && <p className="hinweis">Lade …</p>}
         {f && (
           <>
