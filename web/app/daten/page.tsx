@@ -156,7 +156,7 @@ FROM bestand b LEFT JOIN lauf l USING (quelle, land)`;
 
 
 // Status der Länder ohne Pipeline (Länder mit Pipeline ergeben sich aus lib/pipeline.ts)
-const STATUS: Record<string, { text: string; art: "ok" | "test" | "vorbereitet" | "offen" | "kosten" }> = {
+const STATUS: Record<string, { text: string; art: "ok" | "vorbereitet" | "offen" | "kosten" }> = {
   SH: { text: "offen, Flurstücks-Dienst wird noch gesucht", art: "offen" }, HB: { text: "offen, Download-Pfad wird noch geprüft", art: "offen" },
   BW: { text: "offen, eigener Importer nötig (NAS/Shape je Gemarkung)", art: "offen" },
   SL: { text: "offen, eigener Importer nötig (INSPIRE)", art: "offen" },
@@ -197,13 +197,6 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
   };
   const laeuft = { rows: Object.entries(tabelle).filter(([, t]) => aktiv.rows.some((r) => r.q.includes(t)))
     .map(([quelle]) => ({ quelle })) as { quelle: string; land?: string }[] };
-  // Testläufe, deren Daten wieder entfernt wurden
-  const tests = await pool.query<{ land: string; quelle: string; tag: string; anzahl: string }>(
-    `SELECT DISTINCT ON (land, quelle) land, quelle, stichtag::text AS tag, coalesce(anzahl_neu, 0) + coalesce(anzahl_geaendert, 0)
-            + coalesce(anzahl_unveraendert, 0) AS anzahl
-     FROM meta.import_lauf WHERE status = 'ok' AND bemerkung LIKE '%Testlauf, Daten am%entfernt%' ORDER BY land, quelle, id DESC`,
-  );
-  const test = new Map(tests.rows.map((t) => [`${t.land}:${t.quelle}`, t]));
   const roh = rohdaten();
   // Online-Stand: Ergebnis der letzten Prüfung; ist sie älter als einen Tag, wird sie im Hintergrund neu gestartet
   const online = await pool.query<{ land: string; quelle: string; geprueft: Date; ergebnis: string; online: string | null;
@@ -295,15 +288,13 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
                 const z = zelle.get(`${l.kuerzel}:${a.quelle}`);
                 const lauf = laeuft.rows.find((r) => r.quelle === a.quelle);
                 const hinweis = rohHinweis(l.kuerzel, a.quelle, z?.abruf ?? null);
-                const t = test.get(`${l.kuerzel}:${a.quelle}`);
                 const f = laufend.get(`${l.kuerzel}:${a.quelle}`);
                 if (!z && f) return <td key={a.quelle}><Balken f={f} /></td>;
                 if (!z) return (
                   <td key={a.quelle} className="leer">
                     {lauf && roh.has(`${l.kuerzel}:${a.quelle}`) ? "Import läuft"
-                      : hinweis ?? (t ? <>Test vom {datum(t.tag)}: {zahl(t.anzahl)}<div className="klein">erfolgreich, wieder entfernt</div></>
-                      : ZELLE[`${l.kuerzel}:${a.quelle}`] ?? (NICHT_OFFEN.has(`${l.kuerzel}:${a.quelle}`) ? "nicht offen"
-                        : pipelines(l.kuerzel).includes(a.quelle) ? "–" : nochNicht))}
+                      : hinweis ?? ZELLE[`${l.kuerzel}:${a.quelle}`] ?? (NICHT_OFFEN.has(`${l.kuerzel}:${a.quelle}`) ? "nicht offen"
+                        : pipelines(l.kuerzel).includes(a.quelle) ? "–" : nochNicht)}
                   </td>
                 );
                 return (

@@ -52,7 +52,6 @@ html, body { margin: 0; height: 100%; font-family: -apple-system, BlinkMacSystem
 .bestand td.leer { color: #999; }
 .bestand strong { font-size: 15px; }
 .bestand tr.status-kosten th, .bestand tr.status-kosten .statuszelle { color: #b71c1c; }
-.bestand tr.status-test .statuszelle { color: #1b5e20; }
 .bestand tr.status-offen, .bestand tr.status-vorbereitet { background: #fcfcfc; }
 .statuszelle { max-width: 180px; }
 .fortschritt { margin-top: 3px; }

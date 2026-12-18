@@ -2,6 +2,7 @@
 # Testlauf je Land: komplett laden, Kennzahlen sichern, Daten wieder entfernen.
 # Aufruf: scripts/land_testlauf.sh MV SN ST ...   (Länder nacheinander, nie parallel)
 # Bericht: $DATEN/testlaeufe/<LAND>.txt. Die Rohdaten bleiben liegen, bis der Bericht geprüft ist.
+# Entwicklerwerkzeug für neue Landes-Pipelines; in der Oberfläche erscheinen Testläufe nicht.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 DATEN="${GRUNDRISS_DATA_DIR:-$HOME/grundriss-data}"
