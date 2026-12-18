@@ -1,0 +1,290 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import Link from "next/link";
+import { headers } from "next/headers";
+import { datenOrdner, pool } from "@/lib/db";
+import { laeuft as importerLaeuft, pipelines } from "@/lib/pipeline";
+import Aktualisieren from "./Aktualisieren";
+import Knoepfe from "./Knoepfe";
+
+// Fortschritt laufender Downloads und Importe aus den Logdateien (logs/<land>_<art>…log, in den letzten 5 Minuten geschrieben)
+const LOG_ART: Record<string, Art> = {
+  flurstuecke: "alkis_flurstuecke", lod2: "lod2", boris: "boris", adressen: "adressen", bplan: "bplan",
+};
+type Fortschritt = { prozent: number | null; phase: string };
+function fortschritte(aktiv: boolean): Map<string, Fortschritt> {
+  const erg = new Map<string, Fortschritt>();
+  const ordner = path.join(datenOrdner, "logs");
+  let dateien: string[] = [];
+  try { dateien = readdirSync(ordner); } catch { return erg; }
+  for (const d of dateien) {
+    const m = d.match(/^([a-z]{2})_(flurstuecke|lod2|boris|adressen|bplan)/);
+    if (!m) continue;
+    const datei = path.join(ordner, d);
+    // Solange ein Importer läuft, zählen auch ältere Logs (wartende Schritte), sonst nur die letzten 5 Minuten
+    const alter = Date.now() - statSync(datei).mtime.getTime();
+    const zeilen = readFileSync(datei, "utf8").trim().split("\n");
+    const letzte = zeilen[zeilen.length - 1] ?? "";
+    const schluessel = `${m[1].toUpperCase()}:${LOG_ART[m[2]]}`;
+    if (/Error|Traceback|SystemExit|FEHL/.test(zeilen.slice(-5).join(" ")) && alter < 60 * 60 * 1000) {
+      erg.set(schluessel, { prozent: null, phase: `Fehlgeschlagen (Log: logs/${d})` });
+      continue;
+    }
+    // ältere Logs nur, wenn sie einen wartenden Schritt eines laufenden Auftrags markieren
+    if (alter > 5 * 60 * 1000 && !(aktiv && /^(wartet|gestartet)$/.test(letzte))) continue;
+    if (/^Fertig/.test(letzte) || / entfernt: /.test(letzte) && !aktiv) continue;
+    if (letzte === "wartet") { erg.set(schluessel, { prozent: null, phase: "wartet" }); continue; }
+    const bruch = [...zeilen].reverse().map((z) => z.match(/(\d+)\/(\d+)/)).find(Boolean);
+    const phase = /gelesen/.test(letzte) ? "Rohdaten lesen" : /Seite|geladen/.test(letzte) ? "Download"
+      : /staging|Abgleich|Lese/.test(letzte) ? "Import in die Datenbank" : "läuft";
+    const prozent = bruch && phase !== "Import in die Datenbank" ? Math.min(100, (100 * Number(bruch[1])) / Number(bruch[2])) : null;
+    erg.set(schluessel, { prozent, phase });
+  }
+  return erg;
+}
+
+// Laufendes oder gescheitertes Entfernen je Land (logs/<land>_entfernen.log)
+function entfernungen(aktiv: boolean): Map<string, string> {
+  const erg = new Map<string, string>();
+  const ordner = path.join(datenOrdner, "logs");
+  let dateien: string[] = [];
+  try { dateien = readdirSync(ordner); } catch { return erg; }
+  for (const d of dateien) {
+    const m = d.match(/^([a-z]{2})_entfernen\.log$/);
+    if (!m) continue;
+    const alter = Date.now() - statSync(path.join(ordner, d)).mtime.getTime();
+    const text = readFileSync(path.join(ordner, d), "utf8").trim();
+    const letzte = text.split("\n").pop() ?? "";
+    if (/Traceback|Error/.test(text)) {
+      if (alter < 60 * 60 * 1000) erg.set(m[1].toUpperCase(), `Entfernen fehlgeschlagen (Log: logs/${d})`);
+    } else if (aktiv && !/^Fertig/.test(letzte) && alter < 2 * 60 * 60 * 1000) {
+      erg.set(m[1].toUpperCase(), letzte === "gestartet" ? "wird entfernt …" : `wird entfernt: ${letzte}`);
+    }
+  }
+  return erg;
+}
+
+function Balken({ f }: { f: Fortschritt }) {
+  return (
+    <div className="fortschritt">
+      <div className="klein">{f.phase}{f.prozent != null ? `: ${f.prozent.toLocaleString("de-DE", { maximumFractionDigits: 0 })} %` : " …"}</div>
+      {f.prozent != null && <div className="balken"><div style={{ width: `${f.prozent}%` }} /></div>}
+    </div>
+  );
+}
+
+// Neueste Rohdaten je Land und Quelle (Ordner raw/<Land>/<Quelle>/<Datum>), um laufende Downloads zu zeigen
+function rohdaten(): Map<string, { datum: string; seiten: number; geaendert: Date }> {
+  const erg = new Map<string, { datum: string; seiten: number; geaendert: Date }>();
+  const ls = (p: string) => { try { return readdirSync(p); } catch { return []; } };
+  for (const land of ls(path.join(datenOrdner, "raw"))) {
+    for (const quelle of ls(path.join(datenOrdner, "raw", land))) {
+      const datum = ls(path.join(datenOrdner, "raw", land, quelle)).filter((d) => /^\d{4}-\d\d-\d\d$/.test(d)).sort().pop();
+      if (!datum) {
+        // LoD2: Kachelspiegel ohne Datumsordner, Stand aus index.json
+        try {
+          const m = statSync(path.join(datenOrdner, "raw", land, quelle, "index.json")).mtime;
+          erg.set(`${land}:${quelle}`, { datum: m.toISOString().slice(0, 10), seiten: 0, geaendert: m });
+        } catch { /* nichts */ }
+        continue;
+      }
+      const ordner = path.join(datenOrdner, "raw", land, quelle, datum);
+      const dateien = ls(ordner).filter((d) => d.startsWith("seite_"));
+      const geaendert = dateien.length ? statSync(path.join(ordner, dateien.sort().pop()!)).mtime : statSync(ordner).mtime;
+      erg.set(`${land}:${quelle}`, { datum, seiten: dateien.length, geaendert });
+    }
+  }
+  return erg;
+}
+
+// Lokaler Datenbestand je Bundesland: was ist geladen, wie viel, welcher Stand, wann zuletzt importiert
+export const dynamic = "force-dynamic";
+
+type Art = "alkis_flurstuecke" | "adressen" | "boris" | "lod2" | "bplan";
+const ARTEN: { quelle: Art; titel: string }[] = [
+  { quelle: "alkis_flurstuecke", titel: "Flurstücke" },
+  { quelle: "adressen", titel: "Adressen" },
+  { quelle: "boris", titel: "Bodenrichtwerte" },
+  { quelle: "lod2", titel: "Gebäude (LoD2)" },
+  { quelle: "bplan", titel: "B-Pläne" },
+];
+
+// Bestand aus den Tabellen selbst, Stand und Zeitpunkt aus dem letzten erfolgreichen Importlauf
+const SQL = `
+WITH bestand AS (
+    SELECT 'alkis_flurstuecke' AS quelle, land, count(*) AS anzahl, max(alkis_beginn)::text AS stand_daten
+      FROM alkis.flurstueck WHERE gueltig_bis IS NULL GROUP BY land
+    UNION ALL SELECT 'adressen', land, count(*), NULL FROM adresse.adresse GROUP BY land
+    UNION ALL SELECT 'boris', land, count(*),
+           count(DISTINCT stichtag) || ' Stichtage ' || min(extract(year FROM stichtag)) || '–' || max(extract(year FROM stichtag))
+           || ', neuester ' || to_char(max(stichtag), 'DD.MM.YYYY')
+      FROM boris.brw_zone WHERE gueltig_bis IS NULL GROUP BY land
+    UNION ALL SELECT 'lod2', land, count(*), NULL FROM gebaeude.gebaeude WHERE gueltig_bis IS NULL GROUP BY land
+    UNION ALL SELECT 'bplan', land, count(*), count(*) FILTER (WHERE stand = 'festgesetzt') || ' festgesetzt'
+      FROM bplan.plan WHERE gueltig_bis IS NULL GROUP BY land
+), lauf AS (
+    SELECT DISTINCT ON (quelle, land) quelle, land, stichtag, beendet, quellenangabe, bemerkung,
+           (SELECT count(*) FROM meta.import_lauf x WHERE x.quelle = l.quelle AND x.land = l.land AND x.status = 'ok' AND coalesce(x.bemerkung, '') NOT LIKE '%verworfen%') AS laeufe
+    FROM meta.import_lauf l WHERE status = 'ok' ORDER BY quelle, land, id DESC
+)
+SELECT b.land, b.quelle, b.anzahl, b.stand_daten, l.stichtag::text AS abruf, l.beendet, l.quellenangabe, l.laeufe
+FROM bestand b LEFT JOIN lauf l USING (quelle, land)`;
+
+
+// Status der Länder ohne Pipeline (Länder mit Pipeline ergeben sich aus lib/pipeline.ts)
+const STATUS: Record<string, { text: string; art: "ok" | "test" | "vorbereitet" | "offen" | "kosten" }> = {
+  SH: { text: "offen, Flurstücks-Dienst wird noch gesucht", art: "offen" }, HB: { text: "offen, Download-Pfad wird noch geprüft", art: "offen" },
+  BW: { text: "offen, eigener Importer nötig (NAS/Shape je Gemarkung)", art: "offen" },
+  SL: { text: "offen, eigener Importer nötig (INSPIRE)", art: "offen" },
+  BY: { text: "kostenpflichtig: Flurstücke 1,80 € je Flurstück, Bodenrichtwerte kostenpflichtig", art: "kosten" },
+};
+// Hinweise je Land und Datenart, wenn nichts geladen ist
+const ZELLE: Record<string, string> = {
+  "BY:alkis_flurstuecke": "kostenpflichtig", "BY:boris": "kostenpflichtig", "BY:adressen": "kostenpflichtig",
+  "NI:boris": "Pipeline vorbereitet", "SN:boris": "kein offener Download", "SH:boris": "kein Massendownload gefunden",
+  "SL:boris": "kein Massendownload gefunden", "BW:boris": "kein Massendownload gefunden", "HB:boris": "über Niedersachsen",
+  "HE:bplan": "nur Kommunen mit eigenem Dienst",
+};
+const LUFTBILD: Record<string, string> = { BE: "live vom Geoportal Berlin, nicht lokal", BB: "live vom LGB, nicht lokal", HE: "live von der HVBG, nicht lokal" };
+// Grundregel: jede Landes-Pipeline sieht alle Datenarten vor. Was es nicht gibt, steht hier
+// ausdrücklich; alles andere ohne Pipeline gilt als „noch nicht eingebaut“.
+const NICHT_OFFEN = new Set(["BY:alkis_flurstuecke", "BY:boris", "BY:adressen"]);
+const nochNicht = <><span className="marke-offen">noch nicht eingebaut</span></>;
+
+const zahl = (n: number | string) => Number(n).toLocaleString("de-DE");
+const datum = (d: string | null) => (d ? new Date(d).toLocaleDateString("de-DE") : "–");
+const zeit = (d: Date | null) =>
+  d ? d.toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "–";
+
+export default async function Datenbestand({ searchParams }: { searchParams: Promise<{ ansicht?: string }> }) {
+  const ansicht = (await searchParams).ansicht === "offen" ? "offen" : "geladen";
+  const [laender, bestand, groesse] = await Promise.all([
+    pool.query<{ kuerzel: string; name: string }>("SELECT kuerzel, name FROM meta.land ORDER BY name"),
+    pool.query(SQL),
+    pool.query<{ g: string }>("SELECT pg_size_pretty(pg_database_size(current_database())) AS g"),
+  ]);
+  // Läuft gerade ein Import? (Importläufe sind bis zum Ende in einer Transaktion und deshalb unsichtbar)
+  const aktiv = await pool.query<{ q: string }>(
+    "SELECT query AS q FROM pg_stat_activity WHERE datname = current_database() AND state = 'active' AND pid <> pg_backend_pid()",
+  );
+  const tabelle: Record<Art, string> = {
+    alkis_flurstuecke: "alkis.flurstueck", adressen: "adresse.adresse", boris: "boris.brw_zone",
+    lod2: "gebaeude.gebaeude", bplan: "bplan.plan",
+  };
+  const laeuft = { rows: Object.entries(tabelle).filter(([, t]) => aktiv.rows.some((r) => r.q.includes(t)))
+    .map(([quelle]) => ({ quelle })) as { quelle: string; land?: string }[] };
+  // Testläufe, deren Daten wieder entfernt wurden
+  const tests = await pool.query<{ land: string; quelle: string; tag: string; anzahl: string }>(
+    `SELECT DISTINCT ON (land, quelle) land, quelle, stichtag::text AS tag, coalesce(anzahl_neu, 0) + coalesce(anzahl_geaendert, 0)
+            + coalesce(anzahl_unveraendert, 0) AS anzahl
+     FROM meta.import_lauf WHERE status = 'ok' AND bemerkung LIKE '%Testlauf, Daten am%entfernt%' ORDER BY land, quelle, id DESC`,
+  );
+  const test = new Map(tests.rows.map((t) => [`${t.land}:${t.quelle}`, t]));
+  const roh = rohdaten();
+  // Pipeline-Knöpfe nur für vertrauenswürdige Absender, sonst ausgegraut (x-grundriss-lokal setzt der Proxy, siehe GRUNDRISS_AKTIONEN)
+  const vonHier = (await headers()).get("x-grundriss-lokal") === "1";
+  const importAktiv = importerLaeuft();
+  const gesperrt = importAktiv || !vonHier;
+  const laufend = fortschritte(importAktiv);
+  const rohHinweis = (land: string, quelle: Art, abruf: string | null) => {
+    const r = roh.get(`${land}:${quelle}`);
+    if (!r || (abruf && r.datum <= abruf)) return null;
+    const frisch = Date.now() - r.geaendert.getTime() < 10 * 60 * 1000;
+    return `Rohdaten vom ${datum(r.datum)}${r.seiten ? ` (${zahl(r.seiten)} Seiten)` : ""} ${frisch ? "werden geladen" : "noch nicht importiert"}`;
+  };
+  const zelle = new Map(bestand.rows.map((r) => [`${r.land}:${r.quelle}`, r]));
+  // Erst die geladenen Länder, dann alle übrigen, jeweils alphabetisch
+  // Status aus der Datenbank: ein Land gilt als geladen, sobald Flurstücke da sind; sonst der feste Text
+  const hatDaten = (k: string) => zelle.has(`${k}:alkis_flurstuecke`);
+  const hatWas = (k: string) => ARTEN.some((a) => zelle.has(`${k}:${a.quelle}`));
+  const geladen = (k: string) => (hatWas(k) ? 0 : 1);
+  const weg = entfernungen(importAktiv);
+  const status = (k: string) =>
+    hatWas(k) ? (pipelines(k).every((a) => zelle.has(`${k}:${a}`)) ? "geladen" : "teilweise geladen")
+      : [...laufend.keys()].some((x) => x.startsWith(k + ":")) ? "wird geladen"
+      : pipelines(k).length > 0 ? "Pipeline vorhanden, nicht geladen" : STATUS[k]?.text ?? "–";
+  const alle = [...laender.rows].sort((a, b) => geladen(a.kuerzel) - geladen(b.kuerzel) || a.name.localeCompare(b.name, "de"));
+
+  return (
+    <main className="datenseite">
+      <p><Link href="/">← zur Karte</Link></p>
+      <h1>Lokaler Datenbestand</h1>
+      <p className="klein">
+        Je Land: Anzahl der aktuellen Objekte, Datenstand und Zeitpunkt des letzten Imports. Datenbank: {groesse.rows[0].g}.
+        Stand der Seite: {zeit(new Date())}.
+      </p>
+      <p className="klein">
+        Leere Felder: {nochNicht} = Daten sind (vermutlich) offen, die Pipeline dafür fehlt noch ·
+        „kostenpflichtig“ bzw. „nicht offen“ = wird nicht geladen · „kein Massendownload gefunden“ = Quelle noch ungeklärt.
+      </p>
+      {(importAktiv || laufend.size > 0) && <Aktualisieren />}
+      {!vonHier && <p className="klein hinweis-lauf">Laden, Aktualisieren und Entfernen sind von diesem Gerät aus gesperrt (Einstellung GRUNDRISS_AKTIONEN in config/grundriss.env).</p>}
+      {importAktiv && <p className="klein hinweis-lauf">Ein Import läuft. Weitere Aktionen sind gesperrt, bis er fertig ist.</p>}
+      <nav className="tabs">
+        <Link href="/daten" className={ansicht === "geladen" ? "aktiv" : ""}>
+          Geladen ({alle.filter((l) => geladen(l.kuerzel) === 0).length})
+        </Link>
+        <Link href="/daten?ansicht=offen" className={ansicht === "offen" ? "aktiv" : ""}>
+          Nicht geladen ({alle.filter((l) => geladen(l.kuerzel) === 1).length})
+        </Link>
+      </nav>
+      <table className="bestand">
+        <thead>
+          <tr><th>Land</th><th>Status</th>{ARTEN.map((a) => <th key={a.quelle}>{a.titel}</th>)}<th>Luftbilder</th></tr>
+        </thead>
+        {[
+          { titel: "Geladen", gruppe: alle.filter((l) => geladen(l.kuerzel) === 0) },
+          { titel: "Nicht geladen", gruppe: alle.filter((l) => geladen(l.kuerzel) === 1) },
+        ].filter(({ titel }) => (titel === "Geladen") === (ansicht === "geladen")).map(({ titel, gruppe }) => (
+          <tbody key={titel} className={titel === "Geladen" ? "gruppe-geladen" : "gruppe-offen"}>
+          {gruppe.map((l) => (
+            <tr key={l.kuerzel} className={"status-" + (hatDaten(l.kuerzel) ? "ok" : pipelines(l.kuerzel).length > 0 ? "vorbereitet" : STATUS[l.kuerzel]?.art ?? "offen")}>
+              <th>
+                {l.name}
+                {pipelines(l.kuerzel).length > 0 && (
+                  <Knoepfe land={l.kuerzel} landName={l.name} gesperrt={gesperrt}
+                           arten={ARTEN.filter((a) => pipelines(l.kuerzel).includes(a.quelle)).map((a) => a.titel)}
+                           aktionen={hatWas(l.kuerzel) ? ["aktualisieren", "entfernen", "neuladen"] : ["laden"]} />
+                )}
+              </th>
+              <td className="statuszelle">
+                {status(l.kuerzel)}
+                {weg.has(l.kuerzel) && <div className="klein">{weg.get(l.kuerzel)}</div>}
+              </td>
+              {ARTEN.map((a) => {
+                const z = zelle.get(`${l.kuerzel}:${a.quelle}`);
+                const lauf = laeuft.rows.find((r) => r.quelle === a.quelle);
+                const hinweis = rohHinweis(l.kuerzel, a.quelle, z?.abruf ?? null);
+                const t = test.get(`${l.kuerzel}:${a.quelle}`);
+                const f = laufend.get(`${l.kuerzel}:${a.quelle}`);
+                if (!z && f) return <td key={a.quelle}><Balken f={f} /></td>;
+                if (!z) return (
+                  <td key={a.quelle} className="leer">
+                    {lauf && roh.has(`${l.kuerzel}:${a.quelle}`) ? "Import läuft"
+                      : hinweis ?? (t ? <>Test vom {datum(t.tag)}: {zahl(t.anzahl)}<div className="klein">erfolgreich, wieder entfernt</div></>
+                      : ZELLE[`${l.kuerzel}:${a.quelle}`] ?? (NICHT_OFFEN.has(`${l.kuerzel}:${a.quelle}`) ? "nicht offen"
+                        : pipelines(l.kuerzel).includes(a.quelle) ? "–" : nochNicht))}
+                  </td>
+                );
+                return (
+                  <td key={a.quelle}>
+                    <strong>{zahl(z.anzahl)}</strong>
+                    {a.quelle === "boris" && z.stand_daten && <div>{z.stand_daten}</div>}
+                    {a.quelle === "bplan" && z.stand_daten && <div>{z.stand_daten}</div>}
+                    {ZELLE[`${l.kuerzel}:${a.quelle}`] && <div className="klein">{ZELLE[`${l.kuerzel}:${a.quelle}`]}</div>}
+                    {a.quelle === "alkis_flurstuecke" && z.stand_daten && <div>jüngste Fortführung {datum(z.stand_daten)}</div>}
+                    <div className="klein">abgerufen {datum(z.abruf)}, importiert {zeit(z.beendet)}</div>
+                    {z.laeufe > 1 && <div className="klein">{z.laeufe} Importläufe (Historie)</div>}
+                    {f ? <Balken f={f} /> : lauf ? <div className="klein">neuer Import läuft</div> : hinweis && <div className="klein">{hinweis}</div>}
+                  </td>
+                );
+              })}
+              <td className={LUFTBILD[l.kuerzel] ? "" : "leer"}>{LUFTBILD[l.kuerzel] ? <>Dienst (DOP 20 cm)<div className="klein">{LUFTBILD[l.kuerzel]}</div></> : nochNicht}</td>
+            </tr>
+          ))}
+          </tbody>
+        ))}
+      </table>
+    </main>
+  );
+}

@@ -1,0 +1,225 @@
+# Grundriss
+
+Grundriss ist ein Grundstücks-Steckbrief auf Basis offener Geodaten der deutschen Bundesländer. Er lädt
+amtliche Flurstücke (ALKIS), Bodenrichtwerte (BORIS), Adressen, 3D-Gebäude (LoD2) und Bebauungspläne in eine
+eigene PostGIS-Datenbank, hält ihre Historie fest und zeigt alles auf einer Karte. Ein Klick auf ein Flurstück
+öffnet den Steckbrief mit Fläche, Lage, Bodenrichtwert, rechnerischem Bodenwert, Gebäuden und Planungsrecht.
+
+Alles läuft lokal: Die Daten werden direkt von den Diensten der Länder geladen und bleiben auf deinem Rechner.
+
+> **Hinweis zu den Daten:** Dieses Repository enthält nur Code. Die Geodaten gehören den jeweiligen Landesämtern
+> und Kommunen und haben eigene Lizenzen (z. B. Datenlizenz Deutschland, CC BY 4.0). Grundriss lädt sie erst
+> auf deinem Rechner. Für ihre Nutzung, insbesondere eine Weitergabe oder gewerbliche Nutzung, gelten die
+> Bedingungen der Quelle; die Quellenangaben speichert Grundriss je Importlauf. Siehe [Datenquellen](#datenquellen).
+
+## Schnellstart mit Docker
+
+Voraussetzung: Docker mit Compose (Docker Desktop auf dem Mac oder unter Windows, Docker Engine unter Linux,
+Container Station auf einem NAS). Die Images gibt es für ARM (arm64) und Intel/AMD (amd64).
+
+```bash
+mkdir grundriss && cd grundriss
+curl -fsSLO https://raw.githubusercontent.com/ymichel/Grundriss/main/docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/ymichel/Grundriss/main/.env.example -o .env   # optional
+docker compose up -d
+```
+
+Danach ist Grundriss unter http://127.0.0.1:8380 erreichbar. Unter http://127.0.0.1:8380/daten wählst du die
+Bundesländer und startest das Laden. Ein großes Land braucht je nach Datenart einige Stunden und viel Platz
+(alle Länder zusammen mehrere hundert GB).
+
+### Was beim ersten Start passiert
+
+Neben der `docker-compose.yml` entstehen zwei Ordner:
+
+| Ordner | Inhalt |
+|---|---|
+| `config/` | `grundriss.env` mit allen Einstellungen und Kommentaren, `secrets.env` mit einem zufällig erzeugten Datenbank-Passwort (nur für den Besitzer lesbar), Sicherungen unter `backups/`. Klein, gehört ins Backup. |
+| `data/` | Datenbank (`postgres/`), Rohdaten der Länder (`raw/`) und Protokolle (`logs/`). Groß. |
+
+Der Container `init` prüft bei jedem Start, ob `config/` schon eingerichtet ist. Bei einer Neuinstallation legt er
+die Dateien mit Standardwerten an, sonst nutzt er die vorhandenen und ergänzt nur Einstellungen, die eine neue
+Version mitbringt. Eigene Änderungen werden nie überschrieben.
+
+### Einstellungen
+
+- **`.env`** neben der `docker-compose.yml` (Vorlage `.env.example`): Version der Images, Adresse und Port
+  (Standard `127.0.0.1:8380`) und der Pfad der Daten (Standard `./data`, z. B. auf ein anderes Laufwerk umbiegen).
+- **`config/grundriss.env`**: alles andere, z. B. wer Daten laden und löschen darf (`GRUNDRISS_AKTIONEN`),
+  Zeitzone und Speicher der Datenbank. Nach einer Änderung `docker compose up -d`.
+
+### Erreichbarkeit und Sicherheit
+
+- Die Weboberfläche lauscht im Container auf allen Adressen, ist also auch über die Container-IP erreichbar.
+  Auf dem Host wird der Port standardmäßig nur auf `127.0.0.1` freigegeben.
+- Die Datenbank hat keinen Port nach außen und ist nur für den App-Container erreichbar.
+- Es gibt **keine Anmeldung**. Wer die Seite fürs Heimnetz öffnet (`GRUNDRISS_BIND=0.0.0.0`), macht sie für alle
+  im Netz sichtbar. Laden, Aktualisieren und Entfernen bleiben mit `GRUNDRISS_AKTIONEN=lokal` trotzdem dem
+  Rechner vorbehalten, auf dem Docker läuft.
+- Auf dem Mac erreicht man die Container-IP wegen Docker Desktop nicht direkt, dort nur über `127.0.0.1`.
+- Auf macOS die Ordner `config/` und `data/` nicht in iCloud Drive oder anderen synchronisierten Ordnern
+  anlegen: Docker Desktop kann beim Einbinden solcher Ordner hängen.
+
+### Updates
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Beim Start einer neuen Version sichert Grundriss zuerst `config/` nach `config/backups/` und wendet dann die
+Datenbank-Migrationen automatisch an. Eine bestimmte Version hältst du mit `GRUNDRISS_VERSION=0.1.0` in der `.env` fest.
+
+### Befehle im Container
+
+```bash
+docker compose exec app grundriss --help                  # alle Befehle des Importers
+docker compose exec app grundriss flurstuecke --land BE   # ein Land von Hand laden
+docker compose exec app grundriss pruefen --land BE       # Kennzahlen eines Landes
+docker compose logs -f app                                # Protokoll der Weboberfläche
+```
+
+## Aufbau
+
+| Ordner | Inhalt |
+|---|---|
+| `importer/` | Python-Importer je Quelle und Land |
+| `web/` | Next.js mit MapLibre: Karte, Steckbrief, Datenübersicht, davor ein kleiner Proxy (`proxy.mjs`) |
+| `db/migrations/` | Schema als nummerierte SQL-Dateien, angewendet beim Start |
+| `docker/` | Startskript, Standard-Einstellungen und Konfiguration des Kachelservers Martin |
+| `Dockerfile` | ein Image mit Weboberfläche, Kachelserver und Importer; die Datenbank ist PostGIS 17 / 3.6 |
+
+## Entwicklung
+
+Lokal bauen statt fertige Images zu laden; dabei sind Datenbank (5432) und Kachelserver (3100) zusätzlich auf
+`127.0.0.1` erreichbar:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+```
+
+Importer und Weboberfläche lassen sich dann direkt auf dem Rechner starten. Sie lesen das Datenbank-Passwort aus
+`config/secrets.env`. Voraussetzungen: [uv](https://docs.astral.sh/uv/), Node.js 24, `make`.
+
+```bash
+make migrate                  # Schema anlegen
+make flurstuecke-be           # Berliner Flurstücke laden (~404.000, etwa 2 Minuten)
+make brw-be                   # Bodenrichtwerte Berlin, alle Stichtage
+make adressen-be              # Adressen für die Suche
+make web                      # Weboberfläche mit Hot Reload: http://127.0.0.1:3000
+make test                     # Tests (legen eine eigene Datenbank grundriss_test an)
+```
+
+Rohdaten landen dabei unter `~/grundriss-data` (änderbar mit `GRUNDRISS_DATA_DIR`).
+
+## Datenquellen
+
+Jeder Importlauf speichert seine Quellenangabe in `meta.import_lauf.quellenangabe`. Die wichtigsten Quellen:
+
+| Land | Flurstücke | Bodenrichtwerte | Lizenz (Auswahl) |
+|---|---|---|---|
+| Berlin | Geoportal Berlin (WFS) | Geoportal Berlin (WFS je Jahrgang) | dl-de/zero-2.0 |
+| Brandenburg | LGB, Shape-Pakete je Kreis | LGB BORIS (WFS) | dl-de/by-2.0, Quellenangabe Pflicht |
+| Hessen | HVBG | BORIS Hessen | frei nach § 18 HVGG bzw. § 17 BauGB-AV |
+| Nordrhein-Westfalen | Geobasis NRW | – | dl-de/zero-2.0 |
+| Niedersachsen | LGLN | BORIS.NI | CC BY 4.0 bzw. dl-de/by-2.0 |
+| Sachsen, Sachsen-Anhalt, Rheinland-Pfalz, Thüringen, Mecklenburg-Vorpommern, Hamburg | jeweiliges Landesamt | – | je Land, siehe Quellenvermerk |
+
+Grundkarte: basemap.de (© GeoBasis-DE / BKG, CC BY 4.0). Landesgrenzen: BKG VG250 (dl-de/by-2.0).
+Bayern stellt Flurstücke und Bodenrichtwerte nur kostenpflichtig bereit und wird nicht unterstützt.
+Bebauungspläne kommen aus kommunalen Diensten; einige davon erlauben nur eine nicht kommerzielle Nutzung,
+Grundriss markiert solche Pläne im Steckbrief.
+
+## Importer Adressen
+
+```bash
+grundriss adressen --land BE|BB
+```
+
+- Berlin: WFS `adressen_berlin` des Geoportals (dl-de/zero-2.0), rund 403.000 Hausnummern mit Punkt.
+- Brandenburg: Es gibt keinen offenen Adressdienst mit Hausnummern. Die Adressen kommen deshalb aus der Lagebezeichnung der Gebäude (`GebauedeBauwerk.lagebeztxt`) in den ALKIS-Paketen, Punkt ist der Gebäudemittelpunkt (rund 773.000). Dazu kommen Lagebezeichnungen von Flurstücken ohne Gebäude (rund 51.000, in der Suche nachrangig).
+- Jeder Lauf ersetzt die Adressen eines Landes komplett, ohne Historie.
+- Suche: `adresse.suchen(begriff, anzahl)` mit Trigramm-Index, Schreibweisen wie „Str.“, „ß“ und Satzzeichen werden angeglichen.
+
+## Importer ALKIS-Flurstücke
+
+```bash
+grundriss flurstuecke --land BE|BB [--limit N] [--kreise ff,brb] [--nur-download] [--rohdaten ORDNER] [--erzwingen]
+```
+
+### Brandenburg
+
+- Quelle: AdV-ALKIS-Shape des LGB, je Landkreis eine ZIP-Datei unter `https://data.geobasis-bb.de/geobasis/daten/alkis/Vektordaten/shape/`. Lizenz dl-de/by-2.0: **Quellenangabe „GeoBasis-DE/LGB“ ist Pflicht** (steht je Lauf in `meta.import_lauf.quellenangabe` und wird im Steckbrief angezeigt).
+- Der Rohdaten-Ordner heißt nach dem Datenstand der Pakete (HTTP Last-Modified), und dieser Datenstand ist auch der Stichtag. Ein Abruf ohne neue Daten lädt nichts nach.
+- Die ZIPs werden komplett behalten, sie enthalten auch Gebäude und Nutzung für spätere Importer.
+- Zusätzlich zu Berlin: `lage` (Lagebezeichnung) und `nutzung_text` (tatsächliche Nutzung als `Art;m²|…`). `nutzung_text` ist in der Quelle nach 254 Zeichen abgeschnitten (Shape-Grenze); für genaue Werte später die Ebene `NutzungFlurstueck` importieren.
+- `--kreise ff,brb` lädt nur einzelne Kreise in einen eigenen Ordner, zum Testen.
+
+### Berlin
+
+- Quelle: WFS `https://gdi.berlin.de/services/wfs/alkis_flurstuecke`, Lizenz dl-de/zero-2.0, EPSG:25833.
+- Download seitenweise (10.000 je Seite, sortiert nach `uuid`) als `seite_NNNNN.geojson.gz`. Ein abgebrochener Download setzt beim nächsten Aufruf fort.
+- `--rohdaten` importiert einen schon geladenen Ordner erneut, ohne Download.
+- `--limit` lädt nur einen Ausschnitt in einen eigenen Ordner `…_test-N`. Der Abgleich bricht dann ab, weil sonst alle übrigen Flurstücke als entfallen gelten würden (mit `--erzwingen` trotzdem).
+- Der Abgleich bricht auch ab, wenn die Quelle weniger als 90 % der aktuellen Objekte liefert, oder wenn der Stichtag vor dem letzten Import liegt.
+
+### Historie
+
+Tabelle `alkis.flurstueck`, eine Zeile je Version, Schlüssel ist der ALKIS-Objektidentifikator (`objekt_id`).
+
+- `gueltig_von` / `gueltig_bis` (im Konzept `gültig_von` / `gültig_bis`, hier ohne Umlaut). `gueltig_bis IS NULL` heißt aktuell.
+- Stichtag ist der Tag des Abrufs, weil der WFS keinen eigenen Datenstand mitliefert.
+- `hash` = sha256 über alle Attribute und die auf mm gerundete, normalisierte Geometrie (`alkis.flurstueck_hash`). Eine neue Version entsteht nur, wenn sich der Hash ändert.
+- Ein Objekt, das in der Quelle fehlt, bekommt `gueltig_bis` und keine neue Version. Teilungen zeigen sich so als ein entfallenes und mehrere neue Objekte mit gleichem Stamm (Gemarkung, Flur, Zähler).
+- `alkis.flurstueck_aktuell` (View) zeigt den aktuellen Stand, `alkis.flurstueck_am(datum)` den Stand zu einem Stichtag.
+- Jeder Lauf steht mit Zahlen (neu, geändert, entfallen, unverändert) in `meta.import_lauf`.
+
+## Importer Bodenrichtwerte (BORIS)
+
+```bash
+grundriss bodenrichtwerte --land BE|BB [--jahre 2025,2026] [--nur-download] [--rohdaten ORDNER]
+```
+
+| | Berlin | Brandenburg |
+|---|---|---|
+| Quelle | WFS je Jahrgang `https://gdi.berlin.de/services/wfs/brw<JAHR>` (GeoJSON) | WFS `https://isk.geobasis-bb.de/ows/boris_wfs`, nur GML; Attribute (`BR_Bodenrichtwert`) und Flächen (`BR_BodenrichtwertFlaeche`) getrennt |
+| Stichtage | 01.01.2002 bis 01.01.2026 (25) | 01.01.2010 bis 01.01.2026 (17; der Jahrgang 2021 hat Stichtag 31.12.2020) |
+| Lizenz | dl-de/zero-2.0 | dl-de/by-2.0, Quellenangabe Pflicht |
+
+- Tabelle `boris.brw_zone`: eine Zeile je Zone und Stichtag, mit typisierten Spalten (BRW, Entwicklungszustand B/R/E/LF/SF, Nutzung im Klartext, GFZ, …) und allen Originalattributen in `attribute`. Spannen aus Brandenburg (z. B. Fläche 900–1500 m²) stehen als Mittelwert in den Spalten.
+- Historie wie bei den Flurstücken, abgeglichen je Stichtag: `gueltig_von` ist der Abruftag. Wird ein alter Jahrgang nachträglich korrigiert, entsteht eine neue Version.
+- Der Brandenburger WFS kann nicht sortieren. Beim Laden wird geprüft, dass jede Fläche genau einmal angekommen ist.
+- Views: `boris.brw_zone_aktuell`, `boris.brw_zone_neuester_stichtag`, `boris.letzter_stichtag`.
+
+### Bodenrichtwert und Bodenwert je Flurstück
+
+```sql
+SELECT * FROM boris.bodenwert_flurstueck(<version_id>);  -- Stichtag, Fläche, gewichteter BRW, Bodenwert, Abdeckung
+SELECT * FROM boris.zonen_flurstueck(<version_id>);      -- alle berührten Zonen mit wirksamer Fläche
+```
+
+Zonen des neuesten Stichtags überlagern sich oft (Berlin 2026: 1.038 km² Zonen auf 845 km² Fläche; dieselbe Fläche hat z. B. einen Wohn-BRW je GFZ-Stufe, darunter liegen Acker- oder Waldzonen). Damit jeder Quadratmeter genau einmal zählt, bekommt jeder Teil des Flurstücks die Zone mit dem höchsten Vorrang:
+
+1. Entwicklungszustand: B > R > E > SF > LF
+2. Nutzung: Wohnen > gemischt > Gewerbe > Sonderbau > Gemeinbedarf > Sonstiges
+3. **niedrigerer BRW** (vorsichtiger Ansatz, bis die tatsächliche GFZ aus LoD2 oder B-Plan bekannt ist)
+
+Danach wird nach Fläche gewichtet. Bodenwert = amtliche Fläche × gewichteter BRW, ohne GFZ- oder Tiefenumrechnung. Splitter unter 1 m² werden ignoriert.
+
+
+## Datenbestand und Pipelines in der Oberfläche
+
+Unter http://127.0.0.1:8380/daten stehen alle 16 Länder mit ihrem lokalen Stand. Dort lassen sich die Pipelines auch auslösen:
+
+Die Knöpfe stehen im Landesfeld und gelten immer für alle Datenarten, die es für das Land gibt:
+
+- **Laden** gibt es bei Ländern ohne Daten, für die eine Pipeline existiert.
+- **Aktualisieren** speichert Änderungen als neue Version, die Historie bleibt. Fehlende Datenarten werden mitgeladen. Scheitert eine Datenart, laufen die übrigen weiter (nur die Adressen brauchen die Flurstücke).
+- **Entfernen** löscht alle Daten des Landes samt Historie und Rohdateien und gibt den Plattenplatz frei (`VACUUM FULL`; die Tabellen sind so lange gesperrt). Eingetragene GRZ-Werte (`bplan.festsetzung`) bleiben.
+- Unter „Mehr“ steht **Zurücksetzen (Historie wird gelöscht)**: entfernen und neu laden, nur nach Importfehlern oder Strukturänderungen nötig.
+- Jede Aktion fragt vorher nach.
+- Solange ein Import läuft (auch ein von Hand gestarteter), sind alle Knöpfe gesperrt und die Seite zeigt den Fortschritt in Prozent.
+- Wer die Aktionen auslösen darf, regelt `GRUNDRISS_AKTIONEN` in `config/grundriss.env` (Standard: nur der Rechner, auf dem Docker läuft). Die Logs liegen unter `data/logs/<land>_<art>.log`.
+
+## Lizenz
+
+Der Code steht unter der [MIT-Lizenz](LICENSE). Für die geladenen Geodaten gelten die Lizenzen ihrer Quellen.

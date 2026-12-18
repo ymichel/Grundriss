@@ -1,0 +1,88 @@
+# Nur im Container erreichbar; nach außen über den Proxy unter /tiles
+listen_addresses: "127.0.0.1:3100"
+# Kein Kachel-Cache: Abgleich und Importe sollen sofort sichtbar sein
+cache_size_mb: 0
+
+postgres:
+  connection_string: ${DATABASE_URL}
+  # Nur ausdrücklich genannte Quellen veröffentlichen, nichts automatisch
+  auto_publish: false
+  tables:
+    # Aktueller Stand der Flurstücke: http://localhost:3100/flurstuecke/{z}/{x}/{y}
+    flurstuecke:
+      schema: alkis
+      table: flurstueck_aktuell
+      srid: 25833
+      geometry_column: geom
+      geometry_type: MULTIPOLYGON
+      id_column: version_id
+      minzoom: 14
+      maxzoom: 22
+      extent: 4096
+      buffer: 64
+      clip_geom: true
+      properties:
+        kennzeichen: text
+        gemarkung: text
+        flur: text
+        zaehler: text
+        nenner: text
+        amtliche_flaeche: numeric
+        lage: text
+        land: text
+    # Bodenrichtwertzonen des neuesten Stichtags: http://localhost:3100/brw/{z}/{x}/{y}
+    brw:
+      schema: boris
+      table: brw_zone_neuester_stichtag
+      srid: 25833
+      geometry_column: geom
+      geometry_type: MULTIPOLYGON
+      id_column: version_id
+      minzoom: 10
+      maxzoom: 22
+      extent: 4096
+      buffer: 64
+      clip_geom: true
+      properties:
+        land: text
+        zonen_nr: text
+        brw: numeric
+        entwicklungszustand: text
+        nutzung: text
+    # 3D-Gebäude (Grundrisse) LoD2: http://localhost:3100/gebaeude/{z}/{x}/{y}
+    gebaeude:
+      schema: gebaeude
+      table: gebaeude_aktuell
+      srid: 25833
+      geometry_column: geom
+      geometry_type: MULTIPOLYGON
+      id_column: version_id
+      minzoom: 15
+      maxzoom: 22
+      extent: 4096
+      buffer: 64
+      clip_geom: true
+      properties:
+        grz_klasse: text
+        funktion_text: text
+        hoehe: numeric
+    # GRZ-Abgleich je Flurstück (nur Pläne mit erfasster GRZ): http://localhost:3100/grz_abgleich/{z}/{x}/{y}
+    grz_abgleich:
+      schema: bplan
+      table: grz_abgleich
+      srid: 25833
+      geometry_column: geom
+      geometry_type: MULTIPOLYGON
+      id_column: fs_version
+      minzoom: 12
+      maxzoom: 22
+      extent: 4096
+      buffer: 64
+      clip_geom: true
+      properties:
+        plan_id: text
+        grz_zulaessig: numeric
+        grz_ist: numeric
+        ausschoepfung: numeric
+        reserve_m2: numeric
+        ampel: text

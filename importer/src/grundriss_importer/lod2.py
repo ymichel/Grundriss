@@ -1,0 +1,480 @@
+"""3D-Gebäudemodelle LoD2 (CityGML, AdV-Profil) für Berlin und Brandenburg, mit Historie.
+
+Berlin:      925 Kacheln 1 × 1 km aus dem Atom-Feed https://gdi.berlin.de/data/a_lod2/atom/, dl-de/zero-2.0
+Brandenburg: rund 19.300 Kacheln aus https://data.geobasis-bb.de/geobasis/daten/3d_gebaeude/lod2_gml/,
+             dl-de/by-2.0, Quellenvermerk GeoBasis-DE/LGB
+
+Rohdaten: ein Spiegel je Land unter raw/<Land>/lod2/kacheln/ mit index.json (Stand und Größe je Kachel).
+Geänderte Kacheln werden neu geladen, die alte Fassung wandert nach raw/<Land>/lod2/alt/<Stand>/.
+So bleibt jede gelesene Fassung erhalten, ohne bei jeder Aktualisierung alles neu zu laden.
+
+Je Gebäude (bldg:Building samt BuildingParts) eine Zeile: Grundriss aus den GroundSurfaces (2D),
+Funktion, Dachform, Höhen. Abgleich über den Hash wie bei den Flurstücken.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import time
+import xml.etree.ElementTree as ET
+import urllib.parse
+import zipfile
+from collections.abc import Iterator
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+import httpx
+import psycopg
+
+from .wfs import USER_AGENT
+
+QUELLE = "lod2"
+BE_ATOM = "https://gdi.berlin.de/data/a_lod2/atom/0.atom"
+BB_LISTE = "https://data.geobasis-bb.de/geobasis/daten/3d_gebaeude/lod2_gml/"
+# Hessen: Downloadcenter „Geodaten online“ der HVBG, je Kreis ein Paket (ZIP in ZIP, darin eine große GML, UTM32)
+HE_REST = "https://gds.hessen.de/INTERSHOP/rest/WFS/HLBG-Geodaten-Site/-/downloadcenter?path="
+HE_PFAD = "3D-Daten/3D-Gebäudemodelle/3D-Gebäudemodelle LoD2"
+SRID = {"BE": 25833, "BB": 25833, "HE": 25832}
+QUELLENANGABE = {
+    "BE": "Geoportal Berlin / 3D-Gebäudemodelle LoD2, dl-de/zero-2.0",
+    "BB": "GeoBasis-DE/LGB, dl-de/by-2.0 (www.govdata.de/dl-de/by-2-0)",
+    "HE": "Hessische Verwaltung für Bodenmanagement und Geoinformation (HVBG), 3D-Gebäudemodelle LoD2, frei nach § 18 HVGG, Daten bearbeitet",
+}
+
+GML = "{http://www.opengis.net/gml}"
+BLDG = "{http://www.opengis.net/citygml/building/1.0}"
+GEN = "{http://www.opengis.net/citygml/generics/1.0}"
+CORE = "{http://www.opengis.net/citygml/1.0}"
+
+
+@dataclass
+class Ergebnis:
+    import_lauf: int
+    kacheln: int
+    anzahl: int
+    neu: int
+    geaendert: int
+    entfallen: int
+    unveraendert: int
+    ohne_grundriss: int
+
+
+# --------------------------------------------------------------------------- Download
+
+def kachelliste(client: httpx.Client, land: str) -> dict[str, dict]:
+    """Dateiname -> {url, stand, groesse} aller Kacheln des Landes."""
+    if land == "BE":
+        r = client.get(BE_ATOM)
+        r.raise_for_status()
+        stand = re.search(r"<updated>(\d{4}-\d\d-\d\d)", r.text).group(1)
+        urls = sorted(set(re.findall(r'href="(https://gdi\.berlin\.de/data/a_lod2/atom/LoD2_[\d_]+\.zip)"', r.text)))
+        return {u.rsplit("/", 1)[1]: {"url": u, "stand": stand, "groesse": None} for u in urls}
+    if land == "HE":
+        return _he_pakete(client)
+    r = client.get(BB_LISTE)
+    r.raise_for_status()
+    kacheln = {}
+    for name, datum, groesse in re.findall(
+        r'href="(lod2_[\d-]+\.zip)".*?(\d{4}-\d\d-\d\d) [\d:]+\s*</td>\s*<td[^>]*>\s*([\d.]+[KMG]?)', r.text, re.S
+    ):
+        kacheln[name] = {"url": BB_LISTE + name, "stand": datum, "groesse": groesse}
+    if not kacheln:
+        raise RuntimeError(f"Keine Kacheln unter {BB_LISTE} gefunden (Seitenaufbau geändert?)")
+    return kacheln
+
+
+def _he_pakete(client: httpx.Client) -> dict[str, dict]:
+    """Je Kreis ein Paket; die REST-Schnittstelle des Downloadcenters liefert Navigation und Pakete als JSON."""
+    pakete = {}
+
+    def gehe(pfad: str) -> None:
+        r = client.get(HE_REST + urllib.parse.quote_plus(pfad))
+        r.raise_for_status()
+        d = r.json()
+        for p in d["searchresult"]["packages"]:
+            name = re.sub(r"[^\w-]+", "_", pfad.rsplit("/", 1)[1]).strip("_") + ".zip"
+            tag, monat, jahr = p["creationDate"].split(".")
+            pakete[name] = {"url": "https://gds.hessen.de" + urllib.parse.quote(p["downloadLink"]["uri"]),
+                            "stand": f"{jahr}-{monat}-{tag}", "groesse": p["fileSize"]}
+        for n in d.get("navigation", []):
+            gehe(pfad + "/" + n["name"])
+
+    gehe(HE_PFAD)
+    if not pakete:
+        raise RuntimeError("Keine LoD2-Pakete im Downloadcenter Hessen gefunden (Aufbau geändert?)")
+    return pakete
+
+
+def _laden(client: httpx.Client, url: str, ziel: Path) -> None:
+    for versuch in range(1, 6):
+        try:
+            tmp = ziel.with_suffix(".tmp")
+            with client.stream("GET", url) as r, tmp.open("wb") as f:
+                r.raise_for_status()
+                for block in r.iter_bytes(1 << 20):
+                    f.write(block)
+            zipfile.ZipFile(tmp).testzip()
+            tmp.rename(ziel)
+            return
+        except (httpx.HTTPError, zipfile.BadZipFile) as fehler:
+            if versuch == 5:
+                raise
+            time.sleep(2 ** versuch)
+            print(f"  {ziel.name}: {fehler}, neuer Versuch", flush=True)
+
+
+def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Path, dict]:
+    spiegel = basis / "kacheln"
+    spiegel.mkdir(parents=True, exist_ok=True)
+    index_datei = basis / "index.json"
+    index = json.loads(index_datei.read_text()) if index_datei.exists() else {}
+    with httpx.Client(timeout=300, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
+        alle = kachelliste(client, land)
+        auswahl = dict(sorted(alle.items())[:limit]) if limit else alle
+        zu_laden = []
+        for name, k in auswahl.items():
+            datei = spiegel / name
+            alt = index.get(name)
+            if datei.exists() and alt and (alt["stand"], alt["groesse"]) == (k["stand"], k["groesse"]):
+                continue
+            if datei.exists() and alt:
+                archiv = basis / "alt" / alt["stand"]
+                archiv.mkdir(parents=True, exist_ok=True)
+                shutil.move(datei, archiv / name)
+            zu_laden.append((name, k))
+        print(f"LoD2 {land}: {len(auswahl)} Kacheln, {len(zu_laden)} neu oder geändert -> {spiegel}", flush=True)
+
+        def eine(paar: tuple[str, dict]) -> str:
+            name, k = paar
+            _laden(client, k["url"], spiegel / name)
+            return name
+
+        with ThreadPoolExecutor(max_workers=2 if land == "HE" else 6) as pool:
+            for i, name in enumerate(pool.map(eine, zu_laden), 1):
+                index[name] = auswahl[name]
+                if i % 200 == 0 or i == len(zu_laden) or land == "HE":
+                    index_datei.write_text(json.dumps(index, indent=1))
+                    print(f"  {i}/{len(zu_laden)} Kacheln geladen", flush=True)
+    index_datei.write_text(json.dumps(index, indent=1))
+    meta = {
+        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD}[land],
+        "kacheln": sorted(auswahl),
+        "stand": max(k["stand"] for k in auswahl.values()),
+        "vollstaendig": not limit,
+        "abgerufen": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    return spiegel, meta
+
+
+# --------------------------------------------------------------------------- Lesen
+
+def _ringe(polygon: ET.Element) -> tuple[list[list[tuple[float, float, float]]], float]:
+    """Ringe eines gml:Polygon (erster = außen) als Punktlisten mit z, dazu die 2D-Fläche."""
+    ringe = []
+    for ring in polygon.iter(GML + "LinearRing"):
+        pl = ring.find(GML + "posList")
+        if pl is not None and pl.text:
+            dim = int(pl.get("srsDimension", "3"))
+            w = [float(x) for x in pl.text.split()]
+            pts = [tuple(w[i:i + 3]) if dim == 3 else (w[i], w[i + 1], 0.0) for i in range(0, len(w), dim)]
+        else:
+            pts = []
+            for pos in ring.findall(GML + "pos"):
+                w = [float(x) for x in pos.text.split()]
+                pts.append((w[0], w[1], w[2] if len(w) > 2 else 0.0))
+        if len(pts) >= 4:
+            ringe.append(pts)
+    flaeche = 0.0
+    for i, r in enumerate(ringe):
+        a = abs(sum(r[j][0] * r[j + 1][1] - r[j + 1][0] * r[j][1] for j in range(len(r) - 1))) / 2
+        flaeche += a if i == 0 else -a
+    return ringe, flaeche
+
+
+def _flaechen(el: ET.Element, art: str) -> list[ET.Element]:
+    """Alle Polygone der Begrenzungsflächen einer Art (GroundSurface, RoofSurface), nur direkt am Element."""
+    polys = []
+    for b in el.findall(BLDG + "boundedBy"):
+        for s in b.findall(BLDG + art):
+            polys.extend(s.iter(GML + "Polygon"))
+    return polys
+
+
+def _huelle(punkte: list[tuple[float, float, float]]) -> list[tuple[float, float, float]]:
+    """Konvexe Hülle (2D) als geschlossener Ring, für Gebäude, die nur Wände haben."""
+    p = sorted({(round(x, 3), round(y, 3)) for x, y, _ in punkte})
+    if len(p) < 3:
+        return []
+
+    def kreuz(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    unten, oben = [], []
+    for q in p:
+        while len(unten) >= 2 and kreuz(unten[-2], unten[-1], q) <= 0:
+            unten.pop()
+        unten.append(q)
+    for q in reversed(p):
+        while len(oben) >= 2 and kreuz(oben[-2], oben[-1], q) <= 0:
+            oben.pop()
+        oben.append(q)
+    ring = unten[:-1] + oben[:-1]
+    return [(x, y, 0.0) for x, y in ring + ring[:1]] if len(ring) >= 3 else []
+
+
+def _teil_lesen(el: ET.Element) -> dict:
+    def text(tag):
+        e = el.find(BLDG + tag)
+        return e.text.strip() if e is not None and e.text else None
+
+    boden = _flaechen(el, "GroundSurface")
+    dach = _flaechen(el, "RoofSurface")
+    grund = boden or dach
+    polygone, flaeche, z_boden = [], 0.0, []
+    for p in grund:
+        ringe, a = _ringe(p)
+        if ringe:
+            polygone.append(ringe)
+            flaeche += a
+            if boden:
+                z_boden.extend(pt[2] for r in ringe for pt in r)
+    aus_waenden = aus_lod1 = False
+    if not polygone:
+        # Gebäude nur als LoD1-Klötzchen (in Brandenburg rund 2 %): Grundriss = Bodenfläche des Körpers
+        solid = [p for s in el.findall(BLDG + "lod1Solid") for p in s.iter(GML + "Polygon")]
+        if solid:
+            flaechen_z = [(_ringe(p), p) for p in solid]
+            z_min = min((pt[2] for (ringe, _), _ in flaechen_z for r in ringe for pt in r), default=None)
+            for (ringe, a), _ in flaechen_z:
+                if ringe and all(abs(pt[2] - z_min) < 0.01 for r in ringe for pt in r):
+                    polygone.append(ringe)
+                    flaeche += a
+            if polygone:
+                z_boden = [z_min]
+                aus_lod1 = True
+    if not polygone:
+        # Einige Gebäude haben nur Wandflächen: Grundriss als konvexe Hülle der Wände (Näherung)
+        wandpunkte = [pt for p in _flaechen(el, "WallSurface") for r in _ringe(p)[0] for pt in r]
+        ring = _huelle(wandpunkte)
+        if ring:
+            polygone = [[ring]]
+            flaeche = abs(sum(ring[j][0] * ring[j + 1][1] - ring[j + 1][0] * ring[j][1] for j in range(len(ring) - 1))) / 2
+            z_boden = [pt[2] for pt in wandpunkte]
+            aus_waenden = True
+    z_dach = [pt[2] for p in dach for r in _ringe(p)[0] for pt in r]
+    hoehe = text("measuredHeight")
+    return {
+        "id": el.get(GML + "id"),
+        "funktion": text("function"),
+        "dachform": text("roofType"),
+        "hoehe": float(hoehe) if hoehe else None,
+        "flaeche": round(flaeche, 2),
+        "boden_nhn": round(min(z_boden), 2) if z_boden else None,
+        "first_nhn": round(max(z_dach), 2) if z_dach else None,
+        "grundriss_aus_dach": bool(polygone) and not boden and not aus_waenden,
+        "grundriss_aus_waenden": aus_waenden,
+        "_lod1": aus_lod1,
+        "_polygone": polygone,
+    }
+
+
+def _wkt(polygone: list) -> str:
+    teile = []
+    for ringe in polygone:
+        teile.append("(" + ",".join("(" + ",".join(f"{x:.3f} {y:.3f}" for x, y, _ in r) + ")" for r in ringe) + ")")
+    return "MULTIPOLYGON(" + ",".join(teile) + ")"
+
+
+def gebaeude_lesen(zip_pfad: str) -> list[tuple[str, str, str, str | None]]:
+    """(gebaeude_id, kachel, attribute-JSON, WKT) aller Gebäude einer Kachel.
+
+    Hessen liefert je Kreis ein Paket mit einem ZIP je Gemeinde bzw. Stadtteil darin: dann ist jedes innere
+    ZIP eine eigene Kachel."""
+    zeilen: list = []
+
+    def lesen(z: zipfile.ZipFile, kachel: str) -> None:
+        for n in z.namelist():
+            if n.lower().endswith(".zip"):
+                with z.open(n) as innen:
+                    lesen(zipfile.ZipFile(innen), Path(n).stem)
+            elif n.endswith((".gml", ".xml")):
+                with z.open(n) as f:
+                    for _, el in ET.iterparse(f):
+                        if el.tag != CORE + "cityObjectMember":
+                            continue
+                        b = el.find(BLDG + "Building")
+                        if b is not None:
+                            zeilen.append(_gebaeude(b, kachel))
+                        el.clear()
+
+    with zipfile.ZipFile(zip_pfad) as z:
+        lesen(z, Path(zip_pfad).stem)
+    return zeilen
+
+
+def _gebaeude(b: ET.Element, kachel: str) -> tuple[str, str, str, str | None]:
+    haupt = _teil_lesen(b)
+    teile = [_teil_lesen(p) for c in b.findall(BLDG + "consistsOfBuildingPart") for p in c.findall(BLDG + "BuildingPart")]
+    alle = [haupt] + teile
+    polygone = [p for t in alle for p in t.pop("_polygone")]
+    lod1 = any(t.pop("_lod1") for t in alle)
+    groesster = max(alle, key=lambda t: t["flaeche"])
+    generisch = {}
+    for a in b.findall(GEN + "stringAttribute"):
+        v = a.find(GEN + "value")
+        generisch[a.get("name")] = v.text if v is not None else None
+
+    def extrem(feld, fn):
+        werte = [t[feld] for t in alle if t[feld] is not None]
+        return fn(werte) if werte else None
+
+    attr = {
+        "funktion": haupt["funktion"] or next((t["funktion"] for t in teile if t["funktion"]), None),
+        "dachform": haupt["dachform"] or groesster["dachform"],
+        "hoehe": extrem("hoehe", max),
+        "boden_nhn": extrem("boden_nhn", min),
+        "first_nhn": extrem("first_nhn", max),
+        "grundriss_aus_dach": any(t["grundriss_aus_dach"] for t in alle),
+        "grundriss_aus_waenden": any(t["grundriss_aus_waenden"] for t in alle),
+        "generisch": generisch,
+        "teile": [{k: v for k, v in t.items() if not k.startswith("grundriss_aus")} for t in teile],
+    }
+    if lod1:
+        attr["grundriss_aus_lod1"] = True  # nur wenn zutreffend, damit sich die Hashes der übrigen Gebäude nicht ändern
+    return b.get(GML + "id"), kachel, json.dumps(attr, ensure_ascii=False, sort_keys=True), (_wkt(polygone) if polygone else None)
+
+
+# --------------------------------------------------------------------------- Import
+
+def staging_laden(conn: psycopg.Connection, spiegel: Path, kacheln: list[str], arbeiter: int | None = None) -> int:
+    dateien = [str(spiegel / k) for k in kacheln]
+    n = 0
+    with conn.cursor() as cur:
+        cur.execute("TRUNCATE staging.lod2")
+        with cur.copy("COPY staging.lod2 (gebaeude_id, kachel, attribute, wkt) FROM STDIN") as cp:
+            with ProcessPoolExecutor(max_workers=arbeiter or max(2, (os.cpu_count() or 4) - 2)) as pool:
+                for i, zeilen in enumerate(pool.map(gebaeude_lesen, dateien, chunksize=1 if arbeiter else 4), 1):
+                    for z in zeilen:
+                        cp.write_row(z)
+                    n += len(zeilen)
+                    if i % 500 == 0 or arbeiter:
+                        print(f"  {i}/{len(dateien)} Kacheln gelesen, {n} Gebäude", flush=True)
+    conn.commit()
+    print(f"  {n} Gebäude in staging geladen", flush=True)
+    return n
+
+
+def abgleichen(conn: psycopg.Connection, land: str, stichtag: date, meta: dict, spiegel: Path,
+               erzwingen: bool = False) -> Ergebnis:
+    # Aktuelle Statistik, sonst wählt der Planer nach Löschungen eine Schleife über die ganze Tabelle
+    conn.autocommit = True
+    conn.execute("ANALYZE gebaeude.gebaeude")
+    conn.autocommit = False
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO meta.import_lauf (quelle, land, stichtag, quelle_url, rohdaten, anzahl_quelle, quellenangabe)
+               VALUES (%s, %s, %s, %s, %s, (SELECT count(*) FROM staging.lod2), %s) RETURNING id""",
+            (QUELLE, land, stichtag, meta["url"], str(spiegel), QUELLENANGABE[land]),
+        )
+        lauf = cur.fetchone()[0]
+        cur.execute("SELECT max(gueltig_von), count(*) FILTER (WHERE gueltig_bis IS NULL) FROM gebaeude.gebaeude WHERE land = %s",
+                    (land,))
+        letzter, aktuell = cur.fetchone()
+        if letzter and stichtag < letzter:
+            raise RuntimeError(f"Stichtag {stichtag} liegt vor dem letzten Import ({letzter})")
+
+        # Gebäude an Kachelgrenzen können in zwei Kacheln stehen: gleiche Fassung -> eine Zeile
+        cur.execute(
+            """
+            CREATE TEMP TABLE neu ON COMMIT DROP AS
+            WITH q AS (
+                SELECT DISTINCT ON (gebaeude_id) * FROM staging.lod2 WHERE wkt IS NOT NULL ORDER BY gebaeude_id, kachel
+            ), t AS (
+                SELECT gebaeude_id, kachel, attribute,
+                       ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_UnaryUnion(ST_MakeValid(
+                           ST_Transform(ST_GeomFromText(wkt, %(srid)s), 25833)))), 3))::geometry(MultiPolygon, 25833) AS geom
+                FROM q
+            )
+            SELECT t.*, gebaeude.hash(t.attribute, t.geom) AS hash FROM t WHERE NOT ST_IsEmpty(t.geom)
+            """,
+            {"srid": SRID[land]},
+        )
+        cur.execute("CREATE UNIQUE INDEX ON neu (gebaeude_id)")
+        cur.execute("ANALYZE neu")
+        cur.execute("SELECT count(*), (SELECT count(*) FROM staging.lod2 WHERE wkt IS NULL) FROM neu")
+        anzahl, ohne_grundriss = cur.fetchone()
+        if aktuell and meta["vollstaendig"] and anzahl < 0.9 * aktuell and not erzwingen:
+            raise RuntimeError(f"Nur {anzahl} Gebäude statt bisher {aktuell}. Mit --erzwingen trotzdem abgleichen.")
+
+        # Schließen: nur Gebäude aus Kacheln dieses Laufs (Teilläufe mit --limit lassen den Rest stehen)
+        cur.execute(
+            """
+            WITH geschlossen AS (
+                UPDATE gebaeude.gebaeude g SET gueltig_bis = %(tag)s, import_lauf_bis = %(lauf)s
+                WHERE g.land = %(land)s AND g.gueltig_bis IS NULL
+                  AND (%(voll)s OR g.kachel = ANY(%(kacheln)s))
+                  AND NOT EXISTS (SELECT 1 FROM neu n WHERE n.gebaeude_id = g.gebaeude_id AND n.hash = g.hash)
+                RETURNING g.gebaeude_id
+            )
+            SELECT count(*) FILTER (WHERE n.gebaeude_id IS NULL), count(*) FILTER (WHERE n.gebaeude_id IS NOT NULL)
+            FROM geschlossen x LEFT JOIN neu n USING (gebaeude_id)
+            """,
+            {"tag": stichtag, "lauf": lauf, "land": land, "voll": meta["vollstaendig"],
+             "kacheln": [Path(k).stem for k in meta["kacheln"]]},
+        )
+        entfallen, geaendert = cur.fetchone()
+        # Erst die Kennungen sammeln, dann einfügen: ein NOT EXISTS gegen die Tabelle, in die gerade
+        # geschrieben wird, liest bei leerer Statistik die wachsende Tabelle für jede Zeile neu.
+        cur.execute(
+            """CREATE TEMP TABLE einfuegen ON COMMIT DROP AS
+               SELECT n.gebaeude_id FROM neu n
+               LEFT JOIN gebaeude.gebaeude g ON g.land = %(land)s AND g.gueltig_bis IS NULL AND g.gebaeude_id = n.gebaeude_id
+               WHERE g.gebaeude_id IS NULL""",
+            {"land": land},
+        )
+        cur.execute("ANALYZE einfuegen")
+        cur.execute(
+            """
+            INSERT INTO gebaeude.gebaeude (land, gebaeude_id, kachel, funktion, dachform, hoehe, boden_nhn, first_nhn,
+                                           grundflaeche, teile, attribute, geom, hash, gueltig_von, import_lauf_von)
+            SELECT %(land)s, n.gebaeude_id, n.kachel, a->>'funktion', a->>'dachform', (a->>'hoehe')::numeric,
+                   (a->>'boden_nhn')::numeric, (a->>'first_nhn')::numeric, round(ST_Area(n.geom)::numeric, 2),
+                   jsonb_array_length(a->'teile'), n.attribute, n.geom, n.hash, %(tag)s, %(lauf)s
+            FROM neu n, LATERAL (SELECT n.attribute AS a) x
+            WHERE n.gebaeude_id IN (SELECT gebaeude_id FROM einfuegen)
+            """,
+            {"tag": stichtag, "lauf": lauf, "land": land},
+        )
+        eingefuegt = cur.rowcount
+        cur.execute(
+            """UPDATE meta.import_lauf SET beendet = clock_timestamp(), status = 'ok', anzahl_neu = %s,
+                   anzahl_geaendert = %s, anzahl_entfallen = %s, anzahl_unveraendert = %s, bemerkung = %s WHERE id = %s""",
+            (eingefuegt - geaendert, geaendert, entfallen, anzahl - eingefuegt,
+             f"{len(meta['kacheln'])} Kacheln" + (f"; {ohne_grundriss} Gebäude ohne Grundriss übersprungen" if ohne_grundriss else ""),
+             lauf),
+        )
+    with conn.cursor() as cur:
+        cur.execute("TRUNCATE staging.lod2")
+    conn.commit()
+    conn.autocommit = True
+    conn.execute("ANALYZE gebaeude.gebaeude")
+    conn.autocommit = False
+    return Ergebnis(lauf, len(meta["kacheln"]), anzahl, eingefuegt - geaendert, geaendert, entfallen,
+                    anzahl - eingefuegt, ohne_grundriss)
+
+
+def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum: date,
+                limit: int | None = None, nur_download: bool = False, erzwingen: bool = False) -> Ergebnis | None:
+    basis = data_dir / "raw" / land / QUELLE
+    spiegel, meta = herunterladen(basis, land, limit)
+    if nur_download:
+        return None
+    print(f"Lese {len(meta['kacheln'])} Kacheln (Stand bis {meta['stand']})", flush=True)
+    # Hessen: wenige, sehr große Pakete (bis ~5 GB GML) -> wenige Prozesse, sonst reicht der Speicher nicht
+    staging_laden(conn, spiegel, meta["kacheln"], arbeiter=3 if land == "HE" else None)
+    return abgleichen(conn, land, abrufdatum, meta, spiegel, erzwingen)

@@ -1,0 +1,14 @@
+.git
+.github
+.env
+.env.*
+config
+data
+dumps
+**/node_modules
+**/.next
+**/.venv
+**/__pycache__
+**/*.tsbuildinfo
+web/next-env.d.ts
+.DS_Store

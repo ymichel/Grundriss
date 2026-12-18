@@ -1,0 +1,25 @@
+# Lokale Einstellungen, Zugangsdaten und Daten
+.env
+.env.*
+!.env.example
+config/
+data/
+dumps/
+*.dump
+*.gpkg
+*.zip
+
+# macOS
+.DS_Store
+*.icloud
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Node / Next.js
+node_modules/
+.next/
+*.tsbuildinfo
+next-env.d.ts

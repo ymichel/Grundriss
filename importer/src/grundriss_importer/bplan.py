@@ -1,0 +1,171 @@
+"""Bebauungspläne (Geltungsbereiche) für Berlin und Brandenburg, mit Historie.
+
+Beide Dienste liefern GeoJSON in EPSG:25833. Die Festsetzungen selbst (GRZ, GFZ, Baugebiet) stehen
+nur in den Planurkunden; maschinenlesbare XPlanung-Daten gibt es für BE und BB nicht flächendeckend.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+import psycopg
+
+from . import bplan_he, wfs
+from .wfs import WfsQuelle
+
+QUELLE = "bplan"
+BE_URL = "https://gdi.berlin.de/services/wfs/bplan"
+BB_URL = "https://plis-bb.de/plisproject/inspire/index.php/geoserver/bebauungsplaene_rechtswirksam_wfs/wfs"
+EBENEN = {
+    "BE": {"festgesetzt": "bplan:b_bp_fs", "im_verfahren": "bplan:a_bp_iv", "ausser_kraft": "bplan:c_bp_ak"},
+    "BB": {"festgesetzt": "bebauungsplaene_rechtswirksam_wfs:bp_rechtswirksam_flaechen"},
+}
+URL = {"BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE}
+QUELLENANGABE = {
+    "BE": "Geoportal Berlin / Bebauungspläne, dl-de/zero-2.0",
+    "BB": "Gemeinsame Landesplanungsabteilung Berlin-Brandenburg / PLIS, rechtswirksame Bebauungspläne, dl-de/by-2.0",
+    "HE": bplan_he.QUELLENANGABE,
+}
+
+# Felder je Land -> (name, art, festgesetzt_am, gemeinde, inhalt, dokument_url) als SQL über a = attribute
+SPALTEN = {
+    "BE": """coalesce(a->>'planname', a->>'planid'), a->>'planartname',
+             nullif(a->>'festsg_am', '')::date, a->>'bezirk', a->>'inhalt', nullif(a->>'scan_www', '')""",
+    "BB": """coalesce(a->>'bp_bez', a->>'bp_id'), a->>'bp_t_part',
+             to_date(nullif(coalesce(a->>'bp_dat_bek', a->>'bp_dat_aag'), ''), 'DD.MM.YYYY'), a->>'gemname',
+             concat_ws(', ', a->>'bp_t_haupt', nullif(a->>'bp_t_vart', a->>'bp_t_haupt')), NULL""",
+    # Gemeinde: aus dem Dienst, sonst aus dem Flurstück unter dem Planmittelpunkt
+    "HE": """a->>'_name', a->>'_typ', (a->>'_datum')::date,
+             coalesce(a->>'_gemeinde', (SELECT f.gemeinde FROM alkis.flurstueck_aktuell f WHERE f.land = 'HE'
+                                        AND ST_Intersects(f.geom, ST_PointOnSurface(t.geom)) LIMIT 1)),
+             a->>'_nutzungsrecht', a->>'_url'""",
+}
+
+
+@dataclass
+class Ergebnis:
+    import_lauf: int
+    anzahl: int
+    neu: int
+    geaendert: int
+    entfallen: int
+    unveraendert: int
+
+
+def _schluessel(land: str, stand: str, f: dict) -> str:
+    a = f["properties"]
+    if land == "BE":
+        return a.get("gisid") or f"{stand}:{a.get('planid')}"
+    return f"{a.get('bp_id')}:{a.get('bp_id_vs') or ''}:{f.get('id', '')}"
+
+
+def _he_staging(conn: psycopg.Connection, basis: Path) -> None:
+    meta = bplan_he.herunterladen(basis)
+    with conn.cursor() as cur:
+        cur.execute("TRUNCATE staging.bplan")
+        with cur.copy("COPY staging.bplan (land, plan_id, attribute, gml) FROM STDIN") as cp:
+            for plan_id, attr, gml in bplan_he.features_lesen(basis, meta):
+                cp.write_row(("HE", plan_id, json.dumps(attr, ensure_ascii=False, sort_keys=True), gml))
+    conn.commit()
+
+
+def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum: date) -> Ergebnis:
+    basis = data_dir / "raw" / land / QUELLE / abrufdatum.isoformat()
+    ordner = {}
+    if land == "HE":
+        _he_staging(conn, basis)
+        return _abgleichen(conn, land, abrufdatum, basis)
+    for stand, typ in EBENEN[land].items():
+        q = WfsQuelle(url=URL[land], typename=typ, sort_by=None, seitengroesse=5000)
+        print(f"{land} {stand}: {typ}", flush=True)
+        wfs.herunterladen(q, basis / stand)
+        ordner[stand] = basis / stand
+
+    with conn.cursor() as cur:
+        cur.execute("TRUNCATE staging.bplan")
+        with cur.copy("COPY staging.bplan (land, plan_id, attribute, geojson) FROM STDIN") as cp:
+            for stand, o in ordner.items():
+                for f in wfs.features_lesen(o):
+                    if not f.get("geometry"):
+                        continue
+                    attr = {k: v for k, v in f["properties"].items() if v not in (None, "")}
+                    attr["_stand"] = stand
+                    cp.write_row((land, _schluessel(land, stand, f), json.dumps(attr, ensure_ascii=False, sort_keys=True),
+                                  json.dumps(f["geometry"])))
+    conn.commit()
+    return _abgleichen(conn, land, abrufdatum, basis)
+
+
+def _abgleichen(conn: psycopg.Connection, land: str, abrufdatum: date, basis: Path) -> Ergebnis:
+
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO meta.import_lauf (quelle, land, stichtag, quelle_url, rohdaten, anzahl_quelle, quellenangabe)
+               VALUES (%s, %s, %s, %s, %s, (SELECT count(*) FROM staging.bplan), %s) RETURNING id""",
+            (QUELLE, land, abrufdatum, URL[land], str(basis), QUELLENANGABE[land]),
+        )
+        lauf = cur.fetchone()[0]
+        cur.execute(
+            f"""
+            CREATE TEMP TABLE neu ON COMMIT DROP AS
+            WITH q AS (SELECT DISTINCT ON (plan_id) * FROM staging.bplan ORDER BY plan_id), t0 AS (
+                SELECT plan_id, attribute AS a,
+                       ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_Force2D(
+                           CASE WHEN gml IS NOT NULL THEN bplan.aus_gml(gml)
+                                ELSE ST_SetSRID(ST_GeomFromGeoJSON(geojson), 25833) END)), 3))
+                           ::geometry(MultiPolygon, 25833) AS geom
+                FROM q
+            ), t AS (
+                -- derselbe Plan kann über mehrere Dienste kommen (Kreis und Gemeinde): gleicher Name + Geometrie = einmal
+                SELECT DISTINCT ON (coalesce(a->>'_name', plan_id), md5(ST_AsBinary(ST_SnapToGrid(geom, 0.5)))) *
+                FROM t0 ORDER BY coalesce(a->>'_name', plan_id), md5(ST_AsBinary(ST_SnapToGrid(geom, 0.5))), plan_id
+            )
+            SELECT plan_id, a, geom, a->>'_stand' AS stand,
+                   CASE WHEN a->>'_grz' IS NOT NULL THEN (a->>'_grz')::numeric(4,2) END AS grz,
+                   sha256(convert_to(a::text, 'UTF8') || ST_AsBinary(ST_Normalize(ST_SnapToGrid(geom, 0.001)))) AS hash,
+                   x.*
+            FROM t, LATERAL (SELECT {SPALTEN[land]}) AS x(name, art, festgesetzt_am, gemeinde, inhalt, dokument_url)
+            WHERE NOT ST_IsEmpty(geom)
+            """
+        )
+        cur.execute("CREATE UNIQUE INDEX ON neu (plan_id)")
+        cur.execute(
+            """
+            WITH geschlossen AS (
+                UPDATE bplan.plan p SET gueltig_bis = %(tag)s, import_lauf_bis = %(lauf)s
+                WHERE p.land = %(land)s AND p.gueltig_bis IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM neu n WHERE n.plan_id = p.plan_id AND n.hash = p.hash)
+                RETURNING p.plan_id
+            )
+            SELECT count(*) FILTER (WHERE n.plan_id IS NULL), count(*) FILTER (WHERE n.plan_id IS NOT NULL)
+            FROM geschlossen g LEFT JOIN neu n USING (plan_id)
+            """,
+            {"tag": abrufdatum, "lauf": lauf, "land": land},
+        )
+        entfallen, geaendert = cur.fetchone()
+        cur.execute(
+            """
+            INSERT INTO bplan.plan (land, plan_id, name, art, stand, festgesetzt_am, gemeinde, inhalt, dokument_url,
+                                    grz, grz_quelle, attribute, geom, hash, gueltig_von, import_lauf_von)
+            SELECT %(land)s, plan_id, name, art, stand, festgesetzt_am, gemeinde, inhalt, dokument_url,
+                   grz, CASE WHEN grz IS NOT NULL THEN 'Dienst der Kommune' END,
+                   a, geom, hash, %(tag)s, %(lauf)s
+            FROM neu n
+            WHERE NOT EXISTS (SELECT 1 FROM bplan.plan p WHERE p.land = %(land)s AND p.gueltig_bis IS NULL
+                              AND p.plan_id = n.plan_id)
+            """,
+            {"tag": abrufdatum, "lauf": lauf, "land": land},
+        )
+        eingefuegt = cur.rowcount
+        cur.execute("SELECT count(*) FROM neu")
+        anzahl = cur.fetchone()[0]
+        cur.execute(
+            """UPDATE meta.import_lauf SET beendet = clock_timestamp(), status = 'ok', anzahl_neu = %s,
+                   anzahl_geaendert = %s, anzahl_entfallen = %s, anzahl_unveraendert = %s WHERE id = %s""",
+            (eingefuegt - geaendert, geaendert, entfallen, anzahl - eingefuegt, lauf),
+        )
+        cur.execute("TRUNCATE staging.bplan")
+    return Ergebnis(lauf, anzahl, eingefuegt - geaendert, geaendert, entfallen, anzahl - eingefuegt)
