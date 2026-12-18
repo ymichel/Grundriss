@@ -41,9 +41,4 @@ def load_settings() -> Settings:
     )
     data_dir = Path(os.path.expandvars(env.get("GRUNDRISS_DATA_DIR", "~/grundriss-data"))).expanduser()
 
-    if "Mobile Documents" in str(data_dir.resolve()):
-        raise SystemExit(
-            f"GRUNDRISS_DATA_DIR={data_dir} liegt in iCloud Drive. Rohdaten bitte außerhalb eines "
-            "synchronisierten Ordners ablegen."
-        )
     return Settings(dsn=dsn, data_dir=data_dir)

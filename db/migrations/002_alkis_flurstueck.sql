@@ -1,8 +1,7 @@
 -- ALKIS-Flurstücke mit Historie.
 -- Eine Zeile je Version eines Objekts. Eine neue Version entsteht nur, wenn sich
 -- der Hash aus Geometrie und Attributen ändert. gueltig_bis IS NULL = aktuelle Version.
--- (Im Konzept heißen die Spalten gültig_von/gültig_bis; hier ohne Umlaut, damit
--- sie in SQL nicht in Anführungszeichen stehen müssen.)
+-- gueltig_von/gueltig_bis ohne Umlaut, damit sie in SQL nicht in Anführungszeichen stehen müssen.
 -- Koordinaten: ETRS89 / UTM Zone 33N (EPSG:25833), wie Berlin und Brandenburg liefern.
 
 CREATE TABLE alkis.flurstueck (

@@ -57,8 +57,8 @@ Version mitbringt. Eigene Änderungen werden nie überschrieben.
   im Netz sichtbar. Laden, Aktualisieren und Entfernen bleiben mit `GRUNDRISS_AKTIONEN=lokal` trotzdem dem
   Rechner vorbehalten, auf dem Docker läuft.
 - Auf dem Mac erreicht man die Container-IP wegen Docker Desktop nicht direkt, dort nur über `127.0.0.1`.
-- Auf macOS die Ordner `config/` und `data/` nicht in iCloud Drive oder anderen synchronisierten Ordnern
-  anlegen: Docker Desktop kann beim Einbinden solcher Ordner hängen.
+- Die Ordner `config/` und `data/` nicht in einen Cloud-synchronisierten Ordner legen (Dropbox, OneDrive o. Ä.):
+  Die Datenbank verträgt keine Synchronisation, und Docker kann beim Einbinden solcher Ordner hängen.
 
 ### Updates
 
@@ -167,7 +167,7 @@ grundriss flurstuecke --land BE|BB [--limit N] [--kreise ff,brb] [--nur-download
 
 Tabelle `alkis.flurstueck`, eine Zeile je Version, Schlüssel ist der ALKIS-Objektidentifikator (`objekt_id`).
 
-- `gueltig_von` / `gueltig_bis` (im Konzept `gültig_von` / `gültig_bis`, hier ohne Umlaut). `gueltig_bis IS NULL` heißt aktuell.
+- `gueltig_von` / `gueltig_bis` (ohne Umlaut, damit SQL ohne Anführungszeichen auskommt). `gueltig_bis IS NULL` heißt aktuell.
 - Stichtag ist der Tag des Abrufs, weil der WFS keinen eigenen Datenstand mitliefert.
 - `hash` = sha256 über alle Attribute und die auf mm gerundete, normalisierte Geometrie (`alkis.flurstueck_hash`). Eine neue Version entsteht nur, wenn sich der Hash ändert.
 - Ein Objekt, das in der Quelle fehlt, bekommt `gueltig_bis` und keine neue Version. Teilungen zeigen sich so als ein entfallenes und mehrere neue Objekte mit gleichem Stamm (Gemarkung, Flur, Zähler).
