@@ -104,7 +104,8 @@ export default function Karte() {
     // Startposition aus der URL (#zoom/breite/länge), damit Links auf eine Stelle zeigen können
     // Beim ersten Aufruf merken: Beim zweiten Durchlauf (React-Entwicklungsmodus) hat die erste Karte die URL
     // schon überschrieben
-    startHash.current ??= window.location.hash;
+    // Ohne Position in der URL: zuletzt gezeigter Ausschnitt in diesem Tab (z. B. nach einem Wechsel zu „Daten“)
+    startHash.current ??= window.location.hash || sessionStorage.getItem("karte-position") || "";
     const [z, lat, lng] = startHash.current.slice(1).split("/").map(Number);
     const ausHash = [z, lat, lng].every(Number.isFinite) && z > 0;
     const map = new maplibregl.Map({
@@ -228,6 +229,12 @@ export default function Karte() {
     setZoom(map.getZoom());
     // ohne Position in der URL: ganz Deutschland passend zur Fenstergröße
     if (!ausHash) map.fitBounds([5.87, 47.27, 15.04, 55.06], { padding: 20, duration: 0 });
+    const positionMerken = () => {
+      const m = map.getCenter();
+      sessionStorage.setItem("karte-position", `#${map.getZoom().toFixed(2)}/${m.lat.toFixed(5)}/${m.lng.toFixed(5)}`);
+    };
+    positionMerken();
+    map.on("moveend", positionMerken);
     map.on("mousemove", "flurstuecke-flaeche", () => (map.getCanvas().style.cursor = "pointer"));
     map.on("mouseleave", "flurstuecke-flaeche", () => (map.getCanvas().style.cursor = ""));
     const waehlen = async (id: string | number, hinzoomen = false) => {

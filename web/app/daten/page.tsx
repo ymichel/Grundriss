@@ -133,25 +133,15 @@ const ARTEN: { quelle: Art; titel: string }[] = [
   { quelle: "bplan", titel: "B-Pläne" },
 ];
 
-// Bestand aus den Tabellen selbst, Stand und Zeitpunkt aus dem letzten erfolgreichen Importlauf
+// Bestand aus meta.bestand (der Importer zählt nach jedem Import und jedem Entfernen; live zählen dauert zu lange),
+// Stand und Zeitpunkt aus dem letzten erfolgreichen Importlauf
 const SQL = `
-WITH bestand AS (
-    SELECT 'alkis_flurstuecke' AS quelle, land, count(*) AS anzahl, max(alkis_beginn)::text AS stand_daten
-      FROM alkis.flurstueck WHERE gueltig_bis IS NULL GROUP BY land
-    UNION ALL SELECT 'adressen', land, count(*), NULL FROM adresse.adresse GROUP BY land
-    UNION ALL SELECT 'boris', land, count(*),
-           count(DISTINCT stichtag) || ' Stichtage ' || min(extract(year FROM stichtag)) || '–' || max(extract(year FROM stichtag))
-           || ', neuester ' || to_char(max(stichtag), 'DD.MM.YYYY')
-      FROM boris.brw_zone WHERE gueltig_bis IS NULL GROUP BY land
-    UNION ALL SELECT 'lod2', land, count(*), NULL FROM gebaeude.gebaeude WHERE gueltig_bis IS NULL GROUP BY land
-    UNION ALL SELECT 'bplan', land, count(*), count(*) FILTER (WHERE stand = 'festgesetzt') || ' festgesetzt'
-      FROM bplan.plan WHERE gueltig_bis IS NULL GROUP BY land
-), lauf AS (
+WITH lauf AS (
     SELECT DISTINCT ON (quelle, land) quelle, land, stichtag, beendet, quellenangabe, bemerkung
     FROM meta.import_lauf l WHERE status = 'ok' ORDER BY quelle, land, id DESC
 )
 SELECT b.land, b.quelle, b.anzahl, b.stand_daten, l.stichtag::text AS abruf, l.beendet, l.quellenangabe
-FROM bestand b LEFT JOIN lauf l USING (quelle, land)`;
+FROM meta.bestand b LEFT JOIN lauf l USING (quelle, land)`;
 
 
 // Status der Länder ohne Pipeline (Länder mit Pipeline ergeben sich aus lib/pipeline.ts)

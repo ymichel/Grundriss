@@ -87,6 +87,7 @@ def main(argv: list[str] | None = None) -> None:
                 erzwingen=args.erzwingen,
             )
             if erg:
+                pruefung.bestand_zaehlen(conn, args.land, "flurstuecke")
                 print(
                     f"Fertig in {time.monotonic() - t0:.0f} s (Importlauf {erg.import_lauf}): "
                     f"{erg.anzahl_quelle} in der Quelle, {erg.neu} neu, {erg.geaendert} geändert, "
@@ -102,6 +103,7 @@ def main(argv: list[str] | None = None) -> None:
                 nur_download=args.nur_download, erzwingen=args.erzwingen,
             )
             if erg:
+                pruefung.bestand_zaehlen(conn, args.land, "bodenrichtwerte")
                 print(
                     f"Fertig in {time.monotonic() - t0:.0f} s (Importlauf {erg.import_lauf}): {erg.stichtage} Stichtage, "
                     f"{erg.anzahl_quelle} Zonen, {erg.neu} neu, {erg.geaendert} geändert, {erg.entfallen} entfallen, "
@@ -113,6 +115,7 @@ def main(argv: list[str] | None = None) -> None:
             erg = lod2.importieren(conn, settings.data_dir, args.land, date.today(), limit=args.limit,
                                    nur_download=args.nur_download, erzwingen=args.erzwingen)
             if erg:
+                pruefung.bestand_zaehlen(conn, args.land, "gebaeude")
                 print(
                     f"Fertig in {time.monotonic() - t0:.0f} s (Importlauf {erg.import_lauf}): {erg.kacheln} Kacheln, "
                     f"{erg.anzahl} Gebäude, {erg.neu} neu, {erg.geaendert} geändert, {erg.entfallen} entfallen, "
@@ -122,6 +125,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.befehl == "bplaene":
             t0 = time.monotonic()
             erg = bplan.importieren(conn, settings.data_dir, args.land, date.today())
+            pruefung.bestand_zaehlen(conn, args.land, "bplaene")
             print(f"Fertig in {time.monotonic() - t0:.0f} s (Importlauf {erg.import_lauf}): {erg.anzahl} Pläne, "
                   f"{erg.neu} neu, {erg.geaendert} geändert, {erg.entfallen} entfallen, {erg.unveraendert} unverändert")
 
@@ -145,6 +149,7 @@ def main(argv: list[str] | None = None) -> None:
             print("Daten in der Datenbank löschen …", flush=True)
             meldung, betroffen = pruefung.entfernen(conn, args.land, args.art, test=not args.kein_test)
             print(meldung, flush=True)
+            pruefung.bestand_zaehlen(conn, args.land, args.art)
             if args.rohdaten:
                 print(pruefung.rohdaten_loeschen(settings.data_dir, args.land, args.art), flush=True)
             if args.platz:
@@ -154,6 +159,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.befehl == "adressen":
             t0 = time.monotonic()
             erg = adressen.importieren(conn, settings.data_dir, args.land, date.today())
+            pruefung.bestand_zaehlen(conn, args.land, "adressen")
             print(f"Fertig in {time.monotonic() - t0:.0f} s (Importlauf {erg['import_lauf']}): {erg['anzahl']} Adressen")
 
 

@@ -53,6 +53,12 @@ ARTEN = {
 }
 
 
+def bestand_zaehlen(conn: psycopg.Connection, land: str, art: str | None = None) -> None:
+    """Zählstand für die Seite /daten neu ermitteln (nach jedem Import und jedem Entfernen)."""
+    with conn.transaction():
+        conn.execute("SELECT meta.bestand_aktualisieren(%s, %s)", (land, ARTEN[art][1] if art else None))
+
+
 def entfernen(conn: psycopg.Connection, land: str, art: str | None = None, test: bool = True) -> tuple[str, list[str]]:
     """Löscht alle Daten eines Landes (oder nur eine Datenart) samt Historie. Die Importläufe bleiben als Protokoll.
 
