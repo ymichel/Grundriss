@@ -13,6 +13,8 @@ postgres:
       schema: alkis
       table: flurstueck_aktuell
       srid: 25833
+      # feste Grenzen (Deutschland): sonst berechnet Martin sie beim Start, und später geladene Länder fehlen in der Karte
+      bounds: [5.5, 47.0, 15.5, 55.2]
       geometry_column: geom
       geometry_type: MULTIPOLYGON
       id_column: version_id
@@ -35,6 +37,8 @@ postgres:
       schema: boris
       table: brw_zone_neuester_stichtag
       srid: 25833
+      # feste Grenzen (Deutschland): sonst berechnet Martin sie beim Start, und später geladene Länder fehlen in der Karte
+      bounds: [5.5, 47.0, 15.5, 55.2]
       geometry_column: geom
       geometry_type: MULTIPOLYGON
       id_column: version_id
@@ -54,6 +58,8 @@ postgres:
       schema: gebaeude
       table: gebaeude_aktuell
       srid: 25833
+      # feste Grenzen (Deutschland): sonst berechnet Martin sie beim Start, und später geladene Länder fehlen in der Karte
+      bounds: [5.5, 47.0, 15.5, 55.2]
       geometry_column: geom
       geometry_type: MULTIPOLYGON
       id_column: version_id
@@ -71,6 +77,8 @@ postgres:
       schema: bplan
       table: grz_abgleich
       srid: 25833
+      # feste Grenzen (Deutschland): sonst berechnet Martin sie beim Start, und später geladene Länder fehlen in der Karte
+      bounds: [5.5, 47.0, 15.5, 55.2]
       geometry_column: geom
       geometry_type: MULTIPOLYGON
       id_column: fs_version
