@@ -7,7 +7,7 @@ import time
 from datetime import date
 from pathlib import Path
 
-from . import adressen, alkis_flurstuecke, boris, bplan, laender, lod2, pruefung
+from . import adressen, alkis_flurstuecke, boris, bplan, laender, lod2, online, pruefung
 from .config import load_settings
 from .db import connect, migrate
 
@@ -52,6 +52,9 @@ def main(argv: list[str] | None = None) -> None:
     en.add_argument("--rohdaten", action="store_true", help="auch die heruntergeladenen Rohdaten löschen")
     en.add_argument("--platz", action="store_true", help="Plattenplatz der Datenbank freigeben (sperrt die Tabellen)")
     en.add_argument("--kein-test", action="store_true", help="nicht als Testlauf vermerken")
+
+    op = sub.add_parser("online-pruefen", help="Prüfen, ob online neuere Daten vorliegen (ohne Download)")
+    op.add_argument("--land", help="nur dieses Land")
 
     sub.add_parser("laendergrenzen", help="Landesgrenzen (BKG VG250) für die Übersichtskarte laden")
 
@@ -122,6 +125,12 @@ def main(argv: list[str] | None = None) -> None:
             print(f"Fertig in {time.monotonic() - t0:.0f} s (Importlauf {erg.import_lauf}): {erg.anzahl} Pläne, "
                   f"{erg.neu} neu, {erg.geaendert} geändert, {erg.entfallen} entfallen, {erg.unveraendert} unverändert")
 
+        if args.befehl == "online-pruefen":
+            t0 = time.monotonic()
+            for land, quelle, b in sorted(online.pruefen(conn, args.land)):
+                print(f"{land} {quelle:18} {b.ergebnis:9} online: {b.online or '–'} · lokal: {b.lokal or '–'} · {b.methode}")
+            print(f"Fertig in {time.monotonic() - t0:.0f} s")
+            return
         if args.befehl == "laendergrenzen":
             print(f"{laender.laden(conn, settings.data_dir / 'raw' / 'DE')} Länder geladen")
             return

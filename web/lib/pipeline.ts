@@ -25,13 +25,45 @@ export function pipelines(land: string): Art[] {
   return arten;
 }
 
-// Läuft gerade irgendein Importer? (auch von Hand im Terminal gestartete)
+// Läuft gerade irgendein Importer? (auch von Hand im Terminal gestartete; die Online-Prüfung zählt nicht)
+// `ps -eo args` funktioniert auf macOS und Linux gleich
 export function laeuft(): boolean {
   try {
-    return execSync("pgrep -f '[b]in/grundriss '", { encoding: "utf8" }).trim().length > 0;
+    return execSync("ps -eo args | grep '[b]in/grundriss ' | grep -v online-pruefen || true", { encoding: "utf8" }).trim().length > 0;
   } catch {
     return false;
   }
+}
+
+// Online-Prüfung (ob neuere Daten vorliegen, ohne Download): läuft sie gerade?
+export function onlinePruefungLaeuft(): boolean {
+  try {
+    return execSync("ps -eo args | grep '[b]in/grundriss online-pruefen' || true", { encoding: "utf8" }).trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+// Im Container ist der Importer als `grundriss` installiert, in der Entwicklung läuft er über uv
+const IMPORTER = process.env.GRUNDRISS_IMPORTER ?? "uv run --project importer grundriss";
+const umgebung = () => ({
+  ...process.env,
+  PATH: `${process.env.HOME}/.local/bin:${process.env.PATH}`,
+  UV_PROJECT_ENVIRONMENT: process.env.UV_PROJECT_ENVIRONMENT ?? path.join(datenOrdner, "venv"),
+  PYTHONUNBUFFERED: "1",
+});
+
+export function onlinePruefen(): void {
+  if (onlinePruefungLaeuft()) return;
+  const logs = path.join(datenOrdner, "logs");
+  mkdirSync(logs, { recursive: true });
+  const kind = spawn("sh", ["-c", `${IMPORTER} online-pruefen > '${path.join(logs, "online_pruefen.log")}' 2>&1`], {
+    cwd: path.join(process.cwd(), ".."),
+    detached: true,
+    stdio: "ignore",
+    env: umgebung(),
+  });
+  kind.unref();
 }
 
 // Startet eine Aktion immer für das ganze Land, losgelöst vom Webserver.
@@ -40,9 +72,7 @@ export function starten(land: string, aktion: Aktion): string[] {
   const logs = path.join(datenOrdner, "logs");
   mkdirSync(logs, { recursive: true });
   const datei = (name: string) => path.join(logs, `${land.toLowerCase()}_${name}.log`);
-  // Im Container ist der Importer als `grundriss` installiert, in der Entwicklung läuft er über uv
-  const importer = process.env.GRUNDRISS_IMPORTER ?? "uv run --project importer grundriss";
-  const lauf = (cmd: string, log: string) => `${importer} ${cmd} > '${datei(log)}' 2>&1`;
+  const lauf = (cmd: string, log: string) => `${IMPORTER} ${cmd} > '${datei(log)}' 2>&1`;
 
   const schritte: string[] = [];
   const dateien: string[] = [];
@@ -69,12 +99,7 @@ export function starten(land: string, aktion: Aktion): string[] {
     cwd: path.join(process.cwd(), ".."),
     detached: true,
     stdio: "ignore",
-    env: {
-      ...process.env,
-      PATH: `${process.env.HOME}/.local/bin:/opt/homebrew/bin:${process.env.PATH}`,
-      UV_PROJECT_ENVIRONMENT: path.join(datenOrdner, "venv"),
-      PYTHONUNBUFFERED: "1",
-    },
+    env: umgebung(),
   });
   kind.unref();
   return dateien;

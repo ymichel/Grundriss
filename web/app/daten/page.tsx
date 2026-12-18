@@ -3,9 +3,10 @@ import path from "node:path";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { datenOrdner, pool } from "@/lib/db";
-import { laeuft as importerLaeuft, pipelines } from "@/lib/pipeline";
+import { laeuft as importerLaeuft, onlinePruefen, onlinePruefungLaeuft, pipelines } from "@/lib/pipeline";
 import Aktualisieren from "./Aktualisieren";
 import Knoepfe from "./Knoepfe";
+import OnlinePruefen from "./OnlinePruefen";
 import { versionInfo } from "@/lib/version";
 
 // Fortschritt laufender Downloads und Importe aus den Logdateien (logs/<land>_<art>…log, in den letzten 5 Minuten geschrieben)
@@ -63,6 +64,28 @@ function entfernungen(aktiv: boolean): Map<string, string> {
     }
   }
   return erg;
+}
+
+// Ergebnis der Online-Prüfung für eine Zelle
+function OnlineStand({ o, adressen }: {
+  o?: { ergebnis: string; online: string | null; lokal: string | null; methode: string }; adressen: boolean;
+}) {
+  if (adressen) return <div className="klein grau">online: folgt den Flurstücken</div>;
+  if (!o) return null;
+  const schaetzung = o.methode.startsWith("Objektanzahl");
+  const text: Record<string, string> = {
+    neuer: schaetzung ? "vermutlich neuer verfügbar" : "neuer verfügbar",
+    aktuell: schaetzung ? "keine Änderung erkennbar" : "aktuell",
+    unbekannt: "unbekannt",
+    fehler: "Prüfung fehlgeschlagen",
+  };
+  const titel = [o.online && `online: ${o.online}`, o.lokal && `lokal: ${o.lokal}`, `Prüfung: ${o.methode}`].filter(Boolean).join("\n");
+  return (
+    <div className="klein" title={titel}>
+      <span className={`online online-${o.ergebnis}`}>{text[o.ergebnis] ?? o.ergebnis}</span>
+      {o.ergebnis === "neuer" && o.online && <> · online {o.online}</>}
+    </div>
+  );
 }
 
 function Balken({ f }: { f: Fortschritt }) {
@@ -182,6 +205,15 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
   );
   const test = new Map(tests.rows.map((t) => [`${t.land}:${t.quelle}`, t]));
   const roh = rohdaten();
+  // Online-Stand: Ergebnis der letzten Prüfung; ist sie älter als einen Tag, wird sie im Hintergrund neu gestartet
+  const online = await pool.query<{ land: string; quelle: string; geprueft: Date; ergebnis: string; online: string | null;
+                                     lokal: string | null; methode: string }>(
+    "SELECT land, quelle, geprueft, ergebnis, online, lokal, methode FROM meta.online_stand",
+  );
+  const onlineMap = new Map(online.rows.map((o) => [`${o.land}:${o.quelle}`, o]));
+  const zuletztGeprueft = online.rows.reduce<Date | null>((m, o) => (!m || o.geprueft > m ? o.geprueft : m), null);
+  const pruefungLaeuft = onlinePruefungLaeuft();
+  if (!pruefungLaeuft && (!zuletztGeprueft || Date.now() - zuletztGeprueft.getTime() > 24 * 60 * 60 * 1000)) onlinePruefen();
   // Pipeline-Knöpfe nur für vertrauenswürdige Absender, sonst ausgegraut (x-grundriss-lokal setzt der Proxy, siehe GRUNDRISS_AKTIONEN)
   const vonHier = (await headers()).get("x-grundriss-lokal") === "1";
   const importAktiv = importerLaeuft();
@@ -221,7 +253,11 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
         Leere Felder: {nochNicht} = Daten sind (vermutlich) offen, die Pipeline dafür fehlt noch ·
         „kostenpflichtig“ bzw. „nicht offen“ = wird nicht geladen · „kein Massendownload gefunden“ = Quelle noch ungeklärt.
       </p>
-      {(importAktiv || laufend.size > 0) && <Aktualisieren />}
+      <p className="klein">
+        Online-Stand {zuletztGeprueft ? `geprüft am ${zeit(zuletztGeprueft)}` : "noch nicht geprüft"} (automatisch einmal täglich,
+        ohne Download){vonHier || pruefungLaeuft ? <OnlinePruefen laeuft={pruefungLaeuft} gesperrt={!vonHier} /> : null}
+      </p>
+      {(importAktiv || laufend.size > 0 || pruefungLaeuft) && <Aktualisieren />}
       {!vonHier && <p className="klein hinweis-lauf">Laden, Aktualisieren und Entfernen sind von diesem Gerät aus gesperrt (Einstellung GRUNDRISS_AKTIONEN in config/grundriss.env).</p>}
       {importAktiv && <p className="klein hinweis-lauf">Ein Import läuft. Weitere Aktionen sind gesperrt, bis er fertig ist.</p>}
       <nav className="tabs">
@@ -279,7 +315,8 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
                     {a.quelle === "alkis_flurstuecke" && z.stand_daten && <div>jüngste Fortführung {datum(z.stand_daten)}</div>}
                     <div className="klein">abgerufen {datum(z.abruf)}, importiert {zeit(z.beendet)}</div>
                     {z.laeufe > 1 && <div className="klein">{z.laeufe} Importläufe (Historie)</div>}
-                    {f ? <Balken f={f} /> : lauf ? <div className="klein">neuer Import läuft</div> : hinweis && <div className="klein">{hinweis}</div>}
+                    <OnlineStand o={onlineMap.get(`${l.kuerzel}:${a.quelle}`)} adressen={a.quelle === "adressen"} />
+                    {f ? <Balken f={f} /> : hinweis && <div className="klein">{hinweis}</div>}
                   </td>
                 );
               })}

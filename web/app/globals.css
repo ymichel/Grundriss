@@ -97,6 +97,12 @@ table.alternativen td:last-child { text-align: right; white-space: nowrap; }
 .legende-laender .ladbar { background: #f3f4f6; }
 .legende-laender .ohne { background: #c9cdd3; }
 .legende-laender .kosten { background: repeating-linear-gradient(45deg, #c9cdd3 0 3px, #b91c1c 3px 4px); }
+.online { display: inline-block; border-radius: 3px; padding: 0 5px; border: 1px solid; margin-top: 3px; cursor: help; }
+.online-neuer { color: #8a4b00; background: #fff1dc; border-color: #f2c48a; }
+.online-aktuell { color: #1b5e20; background: #edf7ee; border-color: #b9dcbc; }
+.online-unbekannt, .online-fehler { color: #666; background: #f3f4f6; border-color: #d4d7dc; }
+.grau { color: #888; }
+.knoepfe.inline { display: inline-flex; margin: 0 0 0 6px; }
 
 /* Hinweis auf eine neuere Version */
 .update-hinweis { position: fixed; left: 12px; bottom: 32px; z-index: 50; max-width: 360px; background: #fff; border: 1px solid #f0d77a;
