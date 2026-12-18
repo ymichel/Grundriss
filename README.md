@@ -222,4 +222,6 @@ Die Knöpfe stehen im Landesfeld und gelten immer für alle Datenarten, die es f
 
 ## Lizenz
 
-Der Code steht unter der [MIT-Lizenz](LICENSE). Für die geladenen Geodaten gelten die Lizenzen ihrer Quellen.
+Der Code steht unter der [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). Wer Grundriss verändert und
+anderen als Webdienst anbietet, muss den geänderten Quellcode ebenfalls unter der AGPL-3.0 bereitstellen.
+Für die geladenen Geodaten gelten die Lizenzen ihrer Quellen.

@@ -3,6 +3,7 @@ name = "grundriss-importer"
 version = "0.1.0"
 description = "Importer für offene Geodaten Berlin/Brandenburg nach PostGIS"
 requires-python = ">=3.12"
+license = "AGPL-3.0-only"
 dependencies = [
     "httpx>=0.28",
     "psycopg[binary]>=3.2",
