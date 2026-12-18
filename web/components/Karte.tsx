@@ -61,6 +61,12 @@ const datum = (d: string | null | undefined) => (d ? new Date(d).toLocaleDateStr
 
 const LUFTBILD_AB = 13;
 
+// Adresse ändern, ohne dass der Next-Router davon erfährt: Mit fremdem Zustand würde er die Seite neu
+// abgleichen, und danach kämen weder die Kartenposition (#…) noch die Auswahl in der URL an.
+function urlSetzen(url: URL) {
+  window.history.replaceState(window.history.state, "", url);
+}
+
 export default function Karte() {
   const container = useRef<HTMLDivElement>(null);
   const gewaehlt = useRef<string | null>(null);
@@ -104,8 +110,8 @@ export default function Karte() {
     const map = new maplibregl.Map({
       container: container.current,
       // ohne Position in der URL: ganz Deutschland
-      ...(ausHash ? { center: [lng, lat] as [number, number], zoom: z }
-        : { bounds: [5.87, 47.27, 15.04, 55.06] as [number, number, number, number], fitBoundsOptions: { padding: 20 } }),
+      center: ausHash ? [lng, lat] : [10.45, 51.16],
+      zoom: ausHash ? z : 5,
       maxZoom: 20,
       hash: true, // Position laufend in die URL schreiben, z. B. #17/52.57/13.43
       style: {
@@ -221,6 +227,8 @@ export default function Karte() {
     map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
     map.on("zoom", () => setZoom(map.getZoom()));
     setZoom(map.getZoom());
+    // ohne Position in der URL: ganz Deutschland passend zur Fenstergröße
+    if (!ausHash) map.fitBounds([5.87, 47.27, 15.04, 55.06], { padding: 20, duration: 0 });
     map.on("mousemove", "flurstuecke-flaeche", () => (map.getCanvas().style.cursor = "pointer"));
     map.on("mouseleave", "flurstuecke-flaeche", () => (map.getCanvas().style.cursor = ""));
     const waehlen = async (id: string | number, hinzoomen = false) => {
@@ -237,7 +245,7 @@ export default function Karte() {
         // Auswahl in der URL merken (?flurstueck=<id>), damit der Steckbrief verlinkbar ist
         const url = new URL(window.location.href);
         url.searchParams.set("flurstueck", String(id));
-        window.history.replaceState(null, "", url);
+        urlSetzen(url);
         if (hinzoomen) {
           const b = new maplibregl.LngLatBounds();
           const koordinaten = (g: unknown): void => {
@@ -262,7 +270,7 @@ export default function Karte() {
         (map.getSource("auswahl") as GeoJSONSource).setData({ type: "FeatureCollection", features: [] });
         const url = new URL(window.location.href);
         url.searchParams.delete("flurstueck");
-        window.history.replaceState(null, "", url);
+        urlSetzen(url);
         return;
       }
       waehlen(id);
