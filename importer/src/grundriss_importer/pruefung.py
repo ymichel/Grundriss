@@ -53,10 +53,10 @@ ARTEN = {
 }
 
 
-def bestand_zaehlen(conn: psycopg.Connection, land: str, art: str | None = None) -> None:
-    """Zählstand für die Seite /daten neu ermitteln (nach jedem Import und jedem Entfernen)."""
+def bestand_zaehlen(conn: psycopg.Connection, land: str, art: str) -> None:
+    """Zählstand für die Seite /daten neu ermitteln (nach jedem Import)."""
     with conn.transaction():
-        conn.execute("SELECT meta.bestand_aktualisieren(%s, %s)", (land, ARTEN[art][1] if art else None))
+        conn.execute("SELECT meta.bestand_aktualisieren(%s, %s)", (land, ARTEN[art][1]))
 
 
 def entfernen(conn: psycopg.Connection, land: str, art: str | None = None, test: bool = True) -> tuple[str, list[str]]:
@@ -74,6 +74,7 @@ def entfernen(conn: psycopg.Connection, land: str, art: str | None = None, test:
             conn.execute("UPDATE meta.import_lauf SET bemerkung = concat_ws('; ', bemerkung, %s || current_date || ' entfernt') "
                          "WHERE land = %s AND quelle = %s AND coalesce(bemerkung, '') NOT LIKE '%%entfernt%%'",
                          (vermerk, land, quelle))
+            conn.execute("DELETE FROM meta.bestand WHERE land = %s AND quelle = %s", (land, quelle))
             teile.append(f"{n} {a}")
             if n:
                 betroffen.append(a)

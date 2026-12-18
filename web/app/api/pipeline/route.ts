@@ -13,7 +13,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ fehler: "unbekannte Aktion" }, { status: 400 });
   if (!pipelines(land).length)
     return NextResponse.json({ fehler: "für dieses Land gibt es keine Pipeline" }, { status: 400 });
-  if (laeuft()) return NextResponse.json({ fehler: "Es läuft bereits ein Import. Bitte warten." }, { status: 409 });
+  if (laeuft()) return NextResponse.json({ fehler: "Es läuft bereits ein Import oder ein Entfernen. Bitte warten." }, { status: 409 });
 
   const log = starten(land, aktion);
   return NextResponse.json({ gestartet: true, log });

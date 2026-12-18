@@ -38,7 +38,7 @@ export default function Knoepfe({ land, landName, arten, aktionen, gesperrt = fa
   };
   const knopf = (a: Aktion) => (
     <button key={a} disabled={laeuft || gesperrt} className={a === "entfernen" || a === "neuladen" ? "gefahr" : ""}
-            title={gesperrt ? "Gesperrt: Es läuft ein Import, oder Aktionen sind von diesem Gerät aus nicht erlaubt" : undefined}
+            title={gesperrt ? "Gesperrt: Es läuft ein Import oder ein Entfernen, oder Aktionen sind von diesem Gerät aus nicht erlaubt" : undefined}
             onClick={() => ausloesen(a)}>
       {TEXT[a]}
     </button>

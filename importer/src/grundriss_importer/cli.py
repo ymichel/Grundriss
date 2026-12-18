@@ -149,7 +149,6 @@ def main(argv: list[str] | None = None) -> None:
             print("Daten in der Datenbank löschen …", flush=True)
             meldung, betroffen = pruefung.entfernen(conn, args.land, args.art, test=not args.kein_test)
             print(meldung, flush=True)
-            pruefung.bestand_zaehlen(conn, args.land, args.art)
             if args.rohdaten:
                 print(pruefung.rohdaten_loeschen(settings.data_dir, args.land, args.art), flush=True)
             if args.platz:

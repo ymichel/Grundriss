@@ -223,6 +223,7 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
   const hatWas = (k: string) => ARTEN.some((a) => zelle.has(`${k}:${a.quelle}`));
   const geladen = (k: string) => (hatWas(k) ? 0 : 1);
   const weg = entfernungen(importAktiv);
+  const wirdEntfernt = laender.rows.filter((l) => weg.get(l.kuerzel)?.startsWith("wird entfernt")).map((l) => l.name);
   const status = (k: string) =>
     hatWas(k) ? (pipelines(k).every((a) => zelle.has(`${k}:${a}`)) ? "geladen" : "teilweise geladen")
       : [...laufend.keys()].some((x) => x.startsWith(k + ":")) ? "wird geladen"
@@ -248,7 +249,11 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
       </p>
       {(importAktiv || laufend.size > 0 || pruefungLaeuft) && <Aktualisieren />}
       {!vonHier && <p className="klein hinweis-lauf">Laden, Aktualisieren und Entfernen sind von diesem Gerät aus gesperrt (Einstellung GRUNDRISS_AKTIONEN in config/grundriss.env).</p>}
-      {importAktiv && <p className="klein hinweis-lauf">Ein Import läuft. Weitere Aktionen sind gesperrt, bis er fertig ist.</p>}
+      {importAktiv && <p className="klein hinweis-lauf">
+        {wirdEntfernt.length > 0
+          ? `${wirdEntfernt.join(", ")} wird entfernt. Weitere Aktionen sind gesperrt, bis das fertig ist. Beim Freigeben des Plattenplatzes können Karte und Steckbrief vorübergehend hängen.`
+          : "Ein Import läuft. Weitere Aktionen sind gesperrt, bis er fertig ist."}
+      </p>}
       <nav className="tabs">
         <Link href="/daten" className={ansicht === "geladen" ? "aktiv" : ""}>
           Geladen ({alle.filter((l) => geladen(l.kuerzel) === 0).length})
@@ -288,7 +293,7 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
                 if (!z && f) return <td key={a.quelle}><Balken f={f} /></td>;
                 if (!z) return (
                   <td key={a.quelle} className="leer">
-                    {lauf && roh.has(`${l.kuerzel}:${a.quelle}`) ? "Import läuft"
+                    {lauf && wirdEntfernt.length === 0 && roh.has(`${l.kuerzel}:${a.quelle}`) ? "Import läuft"
                       : hinweis ?? ZELLE[`${l.kuerzel}:${a.quelle}`] ?? (NICHT_OFFEN.has(`${l.kuerzel}:${a.quelle}`) ? "nicht offen"
                         : pipelines(l.kuerzel).includes(a.quelle) ? "–" : nochNicht)}
                   </td>
