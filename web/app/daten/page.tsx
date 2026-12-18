@@ -156,22 +156,30 @@ FROM bestand b LEFT JOIN lauf l USING (quelle, land)`;
 
 // Status der Länder ohne Pipeline (Länder mit Pipeline ergeben sich aus lib/pipeline.ts)
 const STATUS: Record<string, { text: string; art: "ok" | "vorbereitet" | "offen" | "kosten" }> = {
-  SH: { text: "offen, Flurstücks-Dienst wird noch gesucht", art: "offen" }, HB: { text: "offen, Download-Pfad wird noch geprüft", art: "offen" },
+  SH: { text: "offen: Quelle gefunden (ALKIS vereinfacht, CC BY 4.0, nur Abfrage je Gemarkung), Pipeline folgt", art: "offen" },
+  HB: { text: "offen: Quellen gefunden (Flurstücke und Bodenrichtwerte als WFS, CC BY 4.0), Pipeline folgt", art: "offen" },
   BW: { text: "offen, eigener Importer nötig (NAS/Shape je Gemarkung)", art: "offen" },
   SL: { text: "offen, eigener Importer nötig (INSPIRE)", art: "offen" },
-  BY: { text: "kostenpflichtig: Flurstücke 1,80 € je Flurstück, Bodenrichtwerte kostenpflichtig", art: "kosten" },
+  BY: { text: "kostenpflichtig: Flurstücke nur gegen Gebühr (offen ist nur die Parzellarkarte als Rasterbild ohne Nummern), Bodenrichtwerte kostenpflichtig", art: "kosten" },
 };
 // Hinweise je Land und Datenart, wenn nichts geladen ist
+const KEIN_BPLAN_DIENST = "kein landesweiter Dienst, nur einzelne Kommunen";
 const ZELLE: Record<string, string> = {
   "BY:alkis_flurstuecke": "kostenpflichtig", "BY:boris": "kostenpflichtig", "BY:adressen": "kostenpflichtig",
-  "NI:boris": "Pipeline vorbereitet", "SN:boris": "kein offener Download", "SH:boris": "kein Massendownload gefunden",
-  "SL:boris": "kein Massendownload gefunden", "BW:boris": "kein Massendownload gefunden", "HB:boris": "über Niedersachsen",
+  "SN:boris": "kein offener Download, nur Kartendienst",
+  "SH:boris": "nicht offen: nur Ansicht, Weitergabe genehmigungs- und kostenpflichtig",
+  "SL:boris": "nicht offen: nur Ansicht im Geoportal",
+  "BW:boris": "kein Download: BORIS-BW nur zur Ansicht",
+  "HB:boris": "offen: eigener WFS „BORIS Bremen“ beim LGLN (CC BY 4.0), Pipeline folgt",
   "HE:bplan": "nur Kommunen mit eigenem Dienst",
+  "NW:bplan": KEIN_BPLAN_DIENST, "NI:bplan": KEIN_BPLAN_DIENST, "RP:bplan": KEIN_BPLAN_DIENST,
+  "SN:bplan": KEIN_BPLAN_DIENST, "ST:bplan": KEIN_BPLAN_DIENST, "TH:bplan": KEIN_BPLAN_DIENST,
+  "TH:lod2": "Landesdienst zeitweise gestört, Einbau folgt",
 };
 const LUFTBILD: Record<string, string> = { BE: "live vom Geoportal Berlin, nicht lokal", BB: "live vom LGB, nicht lokal", HE: "live von der HVBG, nicht lokal" };
 // Grundregel: jede Landes-Pipeline sieht alle Datenarten vor. Was es nicht gibt, steht hier
 // ausdrücklich; alles andere ohne Pipeline gilt als „noch nicht eingebaut“.
-const NICHT_OFFEN = new Set(["BY:alkis_flurstuecke", "BY:boris", "BY:adressen"]);
+const NICHT_OFFEN = new Set(["BY:alkis_flurstuecke", "BY:boris", "BY:adressen", "SH:boris", "SL:boris", "BW:boris", "SN:boris"]);
 const nochNicht = <><span className="marke-offen">noch nicht eingebaut</span></>;
 
 const zahl = (n: number | string) => Number(n).toLocaleString("de-DE");
@@ -242,7 +250,7 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
       </p>
       <p className="klein">
         Leere Felder: {nochNicht} = Daten sind (vermutlich) offen, die Pipeline dafür fehlt noch ·
-        „kostenpflichtig“ bzw. „nicht offen“ = wird nicht geladen · „kein Massendownload gefunden“ = Quelle noch ungeklärt.
+        „kostenpflichtig“ bzw. „nicht offen“ = wird nicht geladen · „kein Download“ = nur als Karte oder Einzelauskunft abrufbar, wird nicht geladen.
       </p>
       <p className="klein">
         Online-Stand {zuletztGeprueft ? `geprüft am ${zeit(zuletztGeprueft)}` : "noch nicht geprüft"} (automatisch einmal täglich,
