@@ -55,9 +55,13 @@ VEREINFACHT = {
            "© GDI-Th, CC BY 4.0, Daten bearbeitet"),
     "HH": ("https://geodienste.hamburg.de/WFS_HH_ALKIS_vereinfacht", 25832,
            "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV)"),
+    "HB": ("https://geodienste.bremen.de/wfs_hduk2958loah3976niun", 25832,
+           "Landesamt GeoInformation Bremen, CC BY 4.0, Daten bearbeitet"),
 }
+# Bremen liefert dieselben Felder unter einem eigenen Namen
+TYPNAME = {"HB": "app:flurstuecke"}
 for _land, (_url, _srid, _) in VEREINFACHT.items():
-    WFS[_land] = WfsQuelle(url=_url, typename="ave:Flurstueck", sort_by="oid",
+    WFS[_land] = WfsQuelle(url=_url, typename=TYPNAME.get(_land, "ave:Flurstueck"), sort_by="oid",
                            srs=f"urn:ogc:def:crs:EPSG::{_srid}", seitengroesse=10_000, format="gml")
 
 # Koordinatensystem der Rohdaten, falls nicht ETRS89/UTM33 (wird beim Abgleich transformiert)
@@ -128,6 +132,7 @@ QUELLENANGABE = {
 for _land, (_, _, _vermerk) in VEREINFACHT.items():
     SPALTEN[_land] = SPALTEN_VEREINFACHT
     QUELLENANGABE[_land] = _vermerk.replace("{jahr}", str(date.today().year))
+SPALTEN["HB"] = {**SPALTEN_VEREINFACHT, "gemeinde": "nullif(regexp_replace(p->>'gemeinde', '^Stadtgemeinde ', ''), '')"}
 
 HASH_SPALTEN = [
     "kennzeichen", "gemarkung_nr", "gemarkung", "flur", "zaehler", "nenner", "gemeinde_nr",
@@ -289,17 +294,23 @@ def abgleichen(
         entfallen, geaendert = cur.fetchone()
 
         # 2. Neue Versionen für alles, was jetzt keine aktuelle Version mehr hat
+        # Erst die Kennungen sammeln, dann einfügen: ein NOT EXISTS gegen die Tabelle, in die gerade
+        # geschrieben wird, liest bei leerer Statistik die wachsende Partition für jede Zeile neu.
+        cur.execute(
+            """CREATE TEMP TABLE einfuegen ON COMMIT DROP AS
+               SELECT n.objekt_id FROM neu n
+               LEFT JOIN alkis.flurstueck f ON f.land = %(land)s AND f.gueltig_bis IS NULL AND f.objekt_id = n.objekt_id
+               WHERE f.objekt_id IS NULL""",
+            {"land": land},
+        )
+        cur.execute("ANALYZE einfuegen")
         cur.execute(
             f"""
             INSERT INTO alkis.flurstueck
                 (land, objekt_id, {ziel_spalten}, geom, hash, gueltig_von, import_lauf_von)
             SELECT %(land)s, n.objekt_id, {", ".join("n." + c for c in spalten)}, n.geom, n.hash,
                    %(stichtag)s, %(lauf)s
-            FROM neu n
-            WHERE NOT EXISTS (
-                SELECT 1 FROM alkis.flurstueck f
-                WHERE f.land = %(land)s AND f.gueltig_bis IS NULL AND f.objekt_id = n.objekt_id
-            )
+            FROM neu n WHERE n.objekt_id IN (SELECT objekt_id FROM einfuegen)
             """,
             {"stichtag": stichtag, "lauf": lauf, "land": land},
         )

@@ -28,6 +28,7 @@ from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import httpx
@@ -43,6 +44,9 @@ BB_LISTE = "https://data.geobasis-bb.de/geobasis/daten/3d_gebaeude/lod2_gml/"
 HE_REST = "https://gds.hessen.de/INTERSHOP/rest/WFS/HLBG-Geodaten-Site/-/downloadcenter?path="
 HE_PFAD = "3D-Daten/3D-Gebäudemodelle/3D-Gebäudemodelle LoD2"
 # Hamburg: ein Gesamtpaket (ZIP mit rund 800 GML-Kacheln 1 × 1 km, UTM32) im Transparenzportal, neueste Fassung per CKAN-API
+# Bremen: je Stadt ein Paket mit allen Kacheln
+HB_BASIS = "https://gdi2.geo.bremen.de/inspire/download/LoD/data/"
+HB_PAKETE = ("LOD2_CITYGML_HB.zip", "LOD2_CITYGML_BHV.zip")
 HH_CKAN = "https://suche.transparenz.hamburg.de/api/3/action/package_search"
 # Nordrhein-Westfalen: rund 35.000 GML-Kacheln (zusammen etwa 220 GB unkomprimiert) bei OpenGeodata.NRW,
 # dl-de/zero-2.0. Gespeichert wird jede Kachel gzip-komprimiert (etwa ein Zehntel).
@@ -70,11 +74,12 @@ MV_ATOM = "https://www.geodaten-mv.de/dienste/gebaeude_atom?type=dataset&id=8397
 # Stand und Größe kommen deshalb aus den Kopfzeilen der Dateien selbst.
 TH_UEBERSICHT = "https://opengeodata.thueringen.de/gaialight-th/_apps/dladownload/_ajax/overview.php"
 TH_BASIS = "https://opengeodata.thueringen.de/3dgebaeude/LoD2/"
-SRID = {"TH": 25832, "BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832, "NI": 25832, "MV": 25833, "SN": 25833, "RP": 25832, "ST": 25832}
+SRID = {"HB": 25832, "TH": 25832, "BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832, "NI": 25832, "MV": 25833, "SN": 25833, "RP": 25832, "ST": 25832}
 QUELLENANGABE = {
     "TH": "© GDI-Th, Landesamt für Bodenmanagement und Geoinformation Thüringen, 3D-Gebäudemodell LoD2, CC BY 4.0",
     "BE": "Geoportal Berlin / 3D-Gebäudemodelle LoD2, dl-de/zero-2.0",
     "BB": "GeoBasis-DE/LGB, dl-de/by-2.0 (www.govdata.de/dl-de/by-2-0)",
+    "HB": "Landesamt GeoInformation Bremen, 3D-Gebäudemodell LoD2, CC BY 4.0",
     "HH": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), 3D-Gebäudemodell LoD2-DE, dl-de/by-2.0",
     "ST": "© GeoBasis-DE / LVermGeo ST, 3D-Gebäudemodell LoD2 (INSPIRE, ohne Gebäudefunktion und Dachform: GRZ zählt alle Gebäude als Hauptanlagen), dl-de/by-2.0",
     "RP": "©GeoBasis-DE / LVermGeoRP (2026), 3D-Gebäudemodell LoD2, dl-de/by-2.0",
@@ -145,6 +150,8 @@ def kachelliste(client: httpx.Client, land: str) -> dict[str, dict]:
         return _he_pakete(client)
     if land == "HH":
         return _hh_paket(client)
+    if land == "HB":
+        return _hb_pakete(client)
     if land == "NW":
         r = client.get(NW_BASIS + "index.json")
         r.raise_for_status()
@@ -245,6 +252,16 @@ def _ni_kacheln(client: httpx.Client) -> dict[str, dict]:
     if not kacheln:
         raise RuntimeError(f"Keine LoD2-Kacheln unter {NI_BUCKET} gefunden (Aufbau geändert?)")
     return kacheln
+
+
+def _hb_pakete(client: httpx.Client) -> dict[str, dict]:
+    pakete = {}
+    for name in HB_PAKETE:
+        r = client.head(HB_BASIS + name)
+        r.raise_for_status()
+        pakete[name] = {"url": HB_BASIS + name, "groesse": int(r.headers["content-length"]),
+                        "stand": parsedate_to_datetime(r.headers["last-modified"]).date().isoformat()}
+    return pakete
 
 
 def _hh_paket(client: httpx.Client) -> dict[str, dict]:
@@ -354,7 +371,7 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
                 raise
     _index_schreiben(index_datei, index)
     meta = {
-        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HH": HH_CKAN, "NW": NW_BASIS, "NI": NI_BUCKET, "MV": MV_ATOM, "SN": SN_DAV, "RP": RP_META4, "ST": ST_BASIS, "TH": TH_BASIS}[land],
+        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HB": HB_BASIS, "HH": HH_CKAN, "NW": NW_BASIS, "NI": NI_BUCKET, "MV": MV_ATOM, "SN": SN_DAV, "RP": RP_META4, "ST": ST_BASIS, "TH": TH_BASIS}[land],
         "kacheln": sorted(auswahl),
         "stand": max(k["stand"] for k in auswahl.values()),
         "vollstaendig": not limit,

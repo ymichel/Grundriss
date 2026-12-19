@@ -495,7 +495,7 @@ export default function Karte() {
                 : <p className="hinweis">Für diese Gemeinde liegen keine B-Plan-Daten vor (Land noch nicht eingebaut oder die Kommune bietet keinen Dienst an). Ob ein Plan gilt, ist deshalb offen.</p>
             )}
             {daten.plaene.some((p) => p.stand === "festgesetzt" && p.grz == null) && (
-              <p className="klein">Die zulässige GRZ steht nur in der Planurkunde. Die Länder liefern sie bisher nicht maschinenlesbar.</p>
+              <p className="klein">Für dieses Flurstück liegt keine zulässige GRZ in maschinenlesbarer Form vor. Sie steht in der Planurkunde.</p>
             )}
 
             {daten.bebauung && (

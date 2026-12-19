@@ -18,7 +18,7 @@ from pathlib import Path
 import httpx
 import psycopg
 
-from . import alkis_flurstuecke, boris, bplan, lgb_shape, lod2, wfs
+from . import alkis_flurstuecke, boris, bplan, lgb_shape, lod2, wfs, xplan
 from .wfs import USER_AGENT, WfsQuelle
 
 
@@ -96,7 +96,7 @@ def bodenrichtwerte(client: httpx.Client, land: str, lauf: dict, jahr_lokal: int
         online = _hits(client, boris.BB_URL, "br:BR_Bodenrichtwert")
         lokal = meta["teile"]["BR_Bodenrichtwert"]["anzahl_quelle"] if meta else None
         return _anzahl(online, lokal)
-    online = _hits(client, boris.NI_URL, "boris:BR_BodenrichtwertZonal")
+    online = wfs.anzahl_treffer(client, boris.hb_quelle()) if land == "HB" else _hits(client, boris.NI_URL, "boris:BR_BodenrichtwertZonal")
     lokal = meta["teile"]["aktuell"]["anzahl_quelle"] if meta else None
     return _anzahl(online, lokal)
 
@@ -120,10 +120,11 @@ def gebaeude(client: httpx.Client, land: str, lauf: dict) -> Befund:
 def bplaene(client: httpx.Client, land: str, lauf: dict) -> Befund:
     if land == "HE":
         return Befund("unbekannt", None, None, "rund 400 einzelne Dienste der Kommunen; nur durch neues Laden prüfbar")
-    online = sum(_hits(client, bplan.URL[land], typ) for typ in bplan.EBENEN[land].values())
+    ebenen = xplan.EBENEN if land in bplan.XPLAN else bplan.EBENEN[land]
+    online = sum(_hits(client, bplan.URL[land], typ) for typ in ebenen.values())
     basis = Path(lauf["rohdaten"] or "")
     lokal = 0
-    for stand in bplan.EBENEN[land]:
+    for stand in ebenen:
         try:
             lokal += json.loads((basis / stand / "meta.json").read_text())["anzahl_quelle"]
         except (OSError, ValueError, KeyError):

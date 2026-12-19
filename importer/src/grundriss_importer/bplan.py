@@ -13,7 +13,7 @@ from pathlib import Path
 
 import psycopg
 
-from . import bplan_he, wfs
+from . import bplan_he, wfs, xplan
 from .wfs import WfsQuelle
 
 QUELLE = "bplan"
@@ -21,6 +21,8 @@ BE_URL = "https://gdi.berlin.de/services/wfs/bplan"
 HH_URL = "https://geodienste.hamburg.de/HH_WFS_Bebauungsplaene"
 MV_URL = "https://www.geodaten-mv.de/dienste/bauleitplan_wfs"
 BB_URL = "https://plis-bb.de/plisproject/inspire/index.php/geoserver/bebauungsplaene_rechtswirksam_wfs/wfs"
+# Dienste mit XPlanung-Objekten (siehe xplan.py)
+XPLAN = {"HB": "https://hb.xplanungsplattform.de/xplansyn-wfs/services/xplansynwfs"}
 EBENEN = {
     "BE": {"festgesetzt": "bplan:b_bp_fs", "im_verfahren": "bplan:a_bp_iv", "ausser_kraft": "bplan:c_bp_ak"},
     "BB": {"festgesetzt": "bebauungsplaene_rechtswirksam_wfs:bp_rechtswirksam_flaechen"},
@@ -28,12 +30,13 @@ EBENEN = {
     # Mecklenburg-Vorpommern: landesweiter Dienst des Bauportals MV, alle Verfahrensstände in einer Ebene
     "MV": {"festgesetzt": "sm:B_Plan_wfs"},
 }
-URL = {"BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE, "HH": HH_URL, "MV": MV_URL}
+URL = {"BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE, "HH": HH_URL, "MV": MV_URL, **XPLAN}
 QUELLENANGABE = {
     "BE": "Geoportal Berlin / Bebauungspläne, dl-de/zero-2.0",
     "BB": "Gemeinsame Landesplanungsabteilung Berlin-Brandenburg / PLIS, rechtswirksame Bebauungspläne, dl-de/by-2.0",
     "HE": bplan_he.QUELLENANGABE,
     "HH": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), Bebauungspläne, dl-de/by-2.0",
+    "HB": "Freie Hansestadt Bremen, Die Senatorin für Bau, Mobilität und Stadtentwicklung, Bebauungspläne Stadt Bremen, CC BY",
     "MV": "Land Mecklenburg-Vorpommern, Bauleitpläne in MV (Bauportal MV), dl-de/by-2.0",
 }
 
@@ -51,6 +54,11 @@ SPALTEN = {
     "MV": """coalesce(a->>'anzeigename', a->>'nummer'), a->>'planart_text',
              nullif(a->>'inkrafttretensdatum', '')::date, a->'gemeinde'->0->>'gemeindename',
              a->>'rechtsstand_text', a->>'link'""",
+    "HB": """coalesce(a->>'name', a->>'nummer'), CASE a->>'planArtWert' WHEN 'OertlicheBauvorschrift' THEN 'Örtliche Bauvorschrift'
+                  WHEN 'EntwicklungsSatzung' THEN 'Entwicklungssatzung'
+                  ELSE ltrim(regexp_replace(a->>'planArtWert', '\\s*BPlan$', ' Bebauungsplan')) END,
+             nullif(a->>'inkrafttretensDatum', '')::date,
+             'Bremen', a->>'beschreibung', a->>'_dokument'""",
     # Gemeinde: aus dem Dienst, sonst aus dem Flurstück unter dem Planmittelpunkt
     "HE": """a->>'_name', a->>'_typ', (a->>'_datum')::date,
              coalesce(a->>'_gemeinde', (SELECT f.gemeinde FROM alkis.flurstueck_aktuell f WHERE f.land = 'HE'
@@ -81,7 +89,7 @@ def _schluessel(land: str, stand: str, f: dict) -> str:
     return f"{a.get('bp_id')}:{a.get('bp_id_vs') or ''}:{f.get('id', '')}"
 
 
-def _mv_stand(a: dict) -> str:
+def _xplan_stand(a: dict) -> str:
     """XPlanung-Rechtsstand: bis Satzungsbeschluss im Verfahren, 4000/4500 in Kraft, ab 5000 außer Kraft."""
     try:
         r = int(a.get("rechtsstand") or 4000)
@@ -104,6 +112,9 @@ def herunterladen(basis: Path, land: str) -> None:
     if land == "HE":
         bplan_he.herunterladen(basis)
         return
+    if land in XPLAN:
+        xplan.herunterladen(XPLAN[land], basis)
+        return
     for stand, typ in EBENEN[land].items():
         # MV: ohne Sortierung liefert der Dienst seitenweise Dubletten (und lässt dafür andere Pläne aus)
         q = WfsQuelle(url=URL[land], typename=typ, sort_by="gmlid" if land == "MV" else None, seitengroesse=5000,
@@ -122,6 +133,9 @@ def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum:
     if land == "HE":
         _he_staging(conn, basis)
         return _abgleichen(conn, land, abrufdatum, basis)
+    if land in XPLAN:
+        xplan.staging_laden(conn, land, basis, _xplan_stand)
+        return _abgleichen(conn, land, abrufdatum, basis)
     ordner = {stand: basis / stand for stand in EBENEN[land]}
     with conn.cursor() as cur:
         cur.execute("TRUNCATE staging.bplan")
@@ -131,7 +145,7 @@ def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum:
                     if not f.get("geometry"):
                         continue
                     attr = {k: v for k, v in f["properties"].items() if v not in (None, "")}
-                    attr["_stand"] = _mv_stand(attr) if land == "MV" else stand
+                    attr["_stand"] = _xplan_stand(attr) if land == "MV" else stand
                     cp.write_row((land, _schluessel(land, stand, f), json.dumps(attr, ensure_ascii=False, sort_keys=True),
                                   json.dumps(f["geometry"])))
     conn.commit()
@@ -199,6 +213,16 @@ def _abgleichen(conn: psycopg.Connection, land: str, abrufdatum: date, basis: Pa
             {"tag": abrufdatum, "lauf": lauf, "land": land},
         )
         eingefuegt = cur.rowcount
+        if land in XPLAN:
+            cur.execute("DELETE FROM bplan.baugebiet WHERE land = %s", (land,))
+            cur.execute(
+                """INSERT INTO bplan.baugebiet (land, plan_id, objekt_id, nutzung, grz, gfz, geom)
+                   SELECT %s, b.plan_id, b.objekt_id, b.nutzung, b.grz, b.gfz, b.geom
+                   FROM (SELECT *, ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_Force2D(bplan.aus_gml(gml))), 3)) AS geom
+                         FROM staging.baugebiet) b
+                   JOIN neu USING (plan_id) WHERE NOT ST_IsEmpty(b.geom)""", (land,))
+            print(f"  {cur.rowcount} Baugebiete", flush=True)
+            cur.execute("TRUNCATE staging.baugebiet")
         cur.execute("SELECT count(*) FROM neu")
         anzahl = cur.fetchone()[0]
         cur.execute(

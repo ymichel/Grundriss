@@ -129,6 +129,7 @@ Jeder Importlauf speichert seine Quellenangabe in `meta.import_lauf.quellenangab
 | Hessen | HVBG | BORIS Hessen | frei nach § 18 HVGG bzw. § 17 BauGB-AV |
 | Nordrhein-Westfalen | Geobasis NRW | BORIS-NRW (Shapefile je Jahrgang) | dl-de/zero-2.0 |
 | Niedersachsen | LGLN | BORIS.NI | CC BY 4.0 bzw. dl-de/by-2.0 |
+| Bremen | Landesamt GeoInformation Bremen | BORIS Bremen (WFS) | CC BY 4.0 |
 | Hamburg | LGV Hamburg | LGV Hamburg (WFS) | dl-de/by-2.0 |
 | Mecklenburg-Vorpommern | LAiV | LAiV (WFS) | CC BY 4.0 |
 | Sachsen-Anhalt | LVermGeo ST | LVermGeo ST (CSV je Stichtag) | dl-de/by-2.0 |
@@ -139,6 +140,7 @@ Grundkarte: basemap.de (© GeoBasis-DE / BKG, CC BY 4.0). Luftbilder: live aus d
 Bayern stellt Flurstücke und Bodenrichtwerte nur kostenpflichtig bereit und wird nicht unterstützt.
 Bebauungspläne kommen aus kommunalen Diensten; einige davon erlauben nur eine nicht kommerzielle Nutzung,
 Grundriss markiert solche Pläne im Steckbrief.
+Für die Stadt Bremen liefert ein XPlanung-Dienst bei einem Teil der Pläne die GRZ je Baugebiet; sie erscheint dann von selbst im Steckbrief.
 
 ## Importer Adressen
 
@@ -187,7 +189,7 @@ Tabelle `alkis.flurstueck`, eine Zeile je Version, Schlüssel ist der ALKIS-Obje
 ## Importer Bodenrichtwerte (BORIS)
 
 ```bash
-grundriss bodenrichtwerte --land BE|BB|HE|HH|MV|NI|NW|ST|TH [--jahre 2025,2026] [--nur-download] [--rohdaten ORDNER]
+grundriss bodenrichtwerte --land BE|BB|HB|HE|HH|MV|NI|NW|ST|TH [--jahre 2025,2026] [--nur-download] [--rohdaten ORDNER]
 ```
 
 | | Berlin | Brandenburg |
@@ -199,6 +201,7 @@ grundriss bodenrichtwerte --land BE|BB|HE|HH|MV|NI|NW|ST|TH [--jahre 2025,2026] 
 | Weitere Länder | Quelle | Stichtage | Lizenz |
 |---|---|---|---|
 | Hessen, Niedersachsen | WFS im AdV-Modell | HE ab 2020 alle zwei Jahre, NI aktueller Stichtag | frei nach § 17 Abs. 4 BauGB-AV; dl-de/by-2.0 |
+| Bremen | WFS im AdV-Modell beim LGLN, gefiltert auf das Land Bremen | aktueller Stichtag | CC BY 4.0 |
 | Hamburg | WFS mit allen Jahrgängen, je Zone ein Wert je Gebäudeart | ab 2022 jährlich | dl-de/by-2.0 |
 | Mecklenburg-Vorpommern | WFS, je Nutzungsart eine Ebene, ohne Zonennummern | aktueller Stichtag | CC BY 4.0 |
 | Nordrhein-Westfalen | ZIP mit Shapefile je Jahrgang (je 150 bis 220 MB) | ab 2011 jährlich | dl-de/zero-2.0 |

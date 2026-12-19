@@ -158,7 +158,6 @@ FROM meta.bestand b LEFT JOIN lauf l USING (quelle, land)`;
 // Status der Länder ohne Pipeline (Länder mit Pipeline ergeben sich aus lib/pipeline.ts)
 const STATUS: Record<string, { text: string; art: "ok" | "vorbereitet" | "offen" | "kosten" }> = {
   SH: { text: "offen: Quelle gefunden (ALKIS vereinfacht, CC BY 4.0, nur Abfrage je Gemarkung), Pipeline folgt", art: "offen" },
-  HB: { text: "offen: Quellen gefunden (Flurstücke und Bodenrichtwerte als WFS, CC BY 4.0), Pipeline folgt", art: "offen" },
   BW: { text: "offen, eigener Importer nötig (NAS/Shape je Gemarkung)", art: "offen" },
   SL: { text: "offen, eigener Importer nötig (INSPIRE)", art: "offen" },
   BY: { text: "kostenpflichtig: Flurstücke nur gegen Gebühr (offen ist nur die Parzellarkarte als Rasterbild ohne Nummern), Bodenrichtwerte kostenpflichtig", art: "kosten" },
@@ -172,7 +171,7 @@ const ZELLE: Record<string, string> = {
   "SH:boris": "nicht offen: nur Ansicht, Weitergabe genehmigungs- und kostenpflichtig",
   "SL:boris": "nicht offen: nur Ansicht im Geoportal",
   "BW:boris": "kein Download: BORIS-BW nur zur Ansicht",
-  "HB:boris": "offen: eigener WFS „BORIS Bremen“ beim LGLN (CC BY 4.0), Pipeline folgt",
+  "HB:bplan": "nur Stadt Bremen",
   "HE:bplan": "nur Kommunen mit eigenem Dienst",
   "NW:bplan": KEIN_BPLAN_DIENST, "NI:bplan": KEIN_BPLAN_DIENST, "RP:bplan": KEIN_BPLAN_DIENST,
   "SN:bplan": KEIN_BPLAN_DIENST, "ST:bplan": KEIN_BPLAN_DIENST, "TH:bplan": KEIN_BPLAN_DIENST,

@@ -85,6 +85,8 @@ def entfernen(conn: psycopg.Connection, land: str, art: str | None = None, test:
                     conn.execute(f"TRUNCATE {partition(tabelle, land)}")
             else:
                 n = conn.execute(f"DELETE FROM {tabelle} WHERE land = %s", (land,)).rowcount
+                if a == "bplaene":
+                    conn.execute("DELETE FROM bplan.baugebiet WHERE land = %s", (land,))
             conn.execute("UPDATE meta.import_lauf SET bemerkung = concat_ws('; ', bemerkung, %s || current_date || ' entfernt') "
                          "WHERE land = %s AND quelle = %s AND coalesce(bemerkung, '') NOT LIKE '%%entfernt%%'",
                          (vermerk, land, quelle))

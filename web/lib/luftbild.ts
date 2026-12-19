@@ -8,6 +8,8 @@ export const LUFTBILDER: Record<string, Dienst> = {
   // Berlin über den eigenen Dienst, damit Berlin auch geht, wenn der LGB-Server ausfällt
   BE: { url: "https://gdi.berlin.de/services/wms/dop_2025_fruehjahr", layer: "dop_2025", anbieter: "Geoportal Berlin", quelle: "DOP 2025, Geoportal Berlin, dl-de/zero-2.0" },
   HE: { url: "https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows", layer: "he_dop_rgb", anbieter: "HVBG", quelle: "HVBG, frei nach § 18 HVGG" },
+  HB: { url: "https://geodienste.bremen.de/wms_dop20_2023", layer: "DOP20_2023_HB,DOP20_2023_BHV", anbieter: "GeoInformation Bremen",
+        quelle: "DOP20 2023, Landesamt GeoInformation Bremen, CC BY" },
   // Jahrgang fest: einzelne andere Jahrgänge dieses Dienstes sind Satellitenbilder unter geschlossener Lizenz
   HH: { url: "https://geodienste.hamburg.de/wms_dop_zeitreihe_unbelaubt", layer: "dop_zeitreihe_unbelaubt", weitere: "&TIME=2026", anbieter: "LGV Hamburg",
         quelle: "DOP 2026, Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), dl-de/by-2.0" },

@@ -5,6 +5,7 @@ Brandenburg: ein WFS https://isk.geobasis-bb.de/ows/boris_wfs mit allen Stichtag
              Attribute (BR_Bodenrichtwert) und Flächen (BR_BodenrichtwertFlaeche) getrennt, dl-de/by-2.0
 Hessen:      je Stichtag ein WFS https://www.gds.hessen.de/wfs2/boris/cgi-bin/brw/<JAHR>/wfs (GML, BRM 2.1,
              Geometrie am Objekt, UTM32), frei nach § 17 Abs. 4 BauGB-AV. Stichtage alle zwei Jahre.
+Bremen:      ein WFS mit dem aktuellen Stichtag (GML, BRM 2.x, UTM32), CC BY 4.0
 Hamburg:     ein WFS mit allen Jahrgängen (GML, UTM32), dl-de/by-2.0. Je Zone mehrere Werte (je Nutzung einer).
 Mecklenburg-Vorpommern: ein WFS mit dem aktuellen Stichtag, je Nutzungsart eine Ebene (GML, UTM33), CC BY 4.0
 Nordrhein-Westfalen: je Jahrgang ein ZIP mit Shapefile (UTM32), dl-de/zero-2.0
@@ -46,8 +47,10 @@ QUELLE = "boris"
 BE_URL = "https://gdi.berlin.de/services/wfs/brw{jahr}"
 BB_URL = "https://isk.geobasis-bb.de/ows/boris_wfs"
 HE_URL = "https://www.gds.hessen.de/wfs2/boris/cgi-bin/brw/{jahr}/wfs"
-# Niedersachsen (mit Bremen): gleiches AdV-Modell wie Hessen, ein Dienst mit dem aktuellen Stichtag
+# Niedersachsen: gleiches AdV-Modell wie Hessen, ein Dienst mit dem aktuellen Stichtag
 NI_URL = "https://opendata.lgln.niedersachsen.de/doorman/noauth/boris_wfs"
+# Bremen: eigener Dienst beim LGLN, der auch die niedersächsischen Zonen enthält
+HB_URL = "https://opendata.lgln.niedersachsen.de/doorman/noauth/borishb_wfs"
 HH_URL = "https://geodienste.hamburg.de/HH_WFS_Bodenrichtwerte"
 MV_URL = "https://www.geodaten-mv.de/dienste/bodenrichtwerte_wfs"
 MV_EBENEN = ("wohnbauflaeche", "gemischte_bauflaeche", "gewerbliche_bauflaeche", "sonderbauflaeche", "sanierungsgebiet",
@@ -66,9 +69,10 @@ QUELLENANGABE = {
     "BE": "Geoportal Berlin / Bodenrichtwerte (Gutachterausschuss für Grundstückswerte in Berlin), dl-de/zero-2.0",
     "BB": "GeoBasis-DE/LGB, Gutachterausschüsse für Grundstückswerte im Land Brandenburg, dl-de/by-2.0",
     "HE": "Gutachterausschüsse für Immobilienwerte in Hessen / HVBG, BORIS Hessen, frei nach § 17 Abs. 4 BauGB-AV",
+    "HB": "Gutachterausschuss für Grundstückswerte in Bremen / LGLN, BORIS Bremen, CC BY 4.0",
     "NI": "Gutachterausschüsse für Grundstückswerte in Niedersachsen / LGLN, BORIS.NI, dl-de/by-2.0",
 }
-QUELL_SRID = {"HE": 25832, "NI": 25832, "HH": 25832, "NW": 25832, "ST": 25832, "TH": 25832}
+QUELL_SRID = {"HB": 25832, "HE": 25832, "NI": 25832, "HH": 25832, "NW": 25832, "ST": 25832, "TH": 25832}
 # Länder, deren Flächen als WKT bzw. WKB statt als GML in staging.boris_flaeche stehen
 OHNE_GML = ("MV", "NW", "ST")
 MIT_JAHREN = ("BE", "HE", "HH", "NW", "ST", "TH")
@@ -116,6 +120,13 @@ def _gleich(feld: str, wert: str) -> str:
 def hh_quelle(jahr: int) -> WfsQuelle:
     return WfsQuelle(url=HH_URL, typename="app:lgv_brw_zoniert_alle", sort_by=None, srs="EPSG:25832",
                      seitengroesse=10_000, format="gml", filter=_gleich("jahrgang", str(jahr)))
+
+
+def hb_quelle() -> WfsQuelle:
+    land = "/".join(f"boris:{t}" for t in ("gemeinde", "BR_Gemeinde", "kennzeichen", "BR_Gemeindekennzeichen", "land"))
+    f = _gleich(land, "04").replace("<fes:Filter ", '<fes:Filter xmlns:boris="http://www.adv-online.de/namespaces/adv/boris/2.0" ')
+    return WfsQuelle(url=HB_URL, typename="boris:BR_BodenrichtwertZonal", sort_by=None,
+                     srs="urn:ogc:def:crs:EPSG::25832", seitengroesse=5000, format="gml", filter=f)
 
 
 def th_quelle(stichtag: str) -> WfsQuelle:
@@ -268,6 +279,8 @@ def herunterladen(basis: Path, land: str, abrufdatum: date, jahre: list[int] | N
         q = WfsQuelle(url=NI_URL, typename="boris:BR_BodenrichtwertZonal", sort_by=None,
                       srs="urn:ogc:def:crs:EPSG::25832", seitengroesse=5000, format="gml")
         teile["aktuell"] = wfs.herunterladen(q, ordner / "aktuell")
+    elif land == "HB":
+        teile["aktuell"] = wfs.herunterladen(hb_quelle(), ordner / "aktuell")
     elif land == "MV":
         if jahre:
             raise SystemExit(f"--jahre gibt es nur für {', '.join(MIT_JAHREN)}")
@@ -291,7 +304,7 @@ def herunterladen(basis: Path, land: str, abrufdatum: date, jahre: list[int] | N
 
     meta = {
         "land": land,
-        "url": {"BB": BB_URL, "BE": BE_URL, "HE": HE_URL, "NI": NI_URL, "HH": HH_URL, "MV": MV_URL, "NW": NW_BASIS,
+        "url": {"BB": BB_URL, "BE": BE_URL, "HE": HE_URL, "NI": NI_URL, "HB": HB_URL, "HH": HH_URL, "MV": MV_URL, "NW": NW_BASIS,
                 "ST": ST_SEITE, "TH": TH_URL}[land],
         "teile": teile,
         "vollstaendig": not jahre,
@@ -466,7 +479,7 @@ def staging_laden(conn: psycopg.Connection, land: str, ordner: Path) -> int:
                         p = f["properties"]
                         cp.write_row(("BE", p["brwid"], None, json.dumps(p, ensure_ascii=False), json.dumps(f["geometry"])))
                         n += 1
-            elif land in ("HE", "NI"):
+            elif land in ("HE", "NI", "HB"):
                 flaechen = []
                 for zone_id, flaeche_id, attr, gml in he_zonen_lesen(ordner):
                     cp.write_row((land, zone_id, flaeche_id, json.dumps(attr, ensure_ascii=False), None))
@@ -589,7 +602,7 @@ SPALTEN["HE"] = {
                        ELSE concat(a->>'gemeinde.kennzeichen.land', a->>'gemeinde.kennzeichen.regierungsbezirk',
                                    a->>'gemeinde.kennzeichen.kreis', a->>'gemeinde.kennzeichen.gemeinde') END""",
 }
-SPALTEN["NI"] = SPALTEN["HE"]
+SPALTEN["NI"] = SPALTEN["HB"] = SPALTEN["HE"]
 
 
 def _nutzung(code: str, zusatz: str) -> str:
