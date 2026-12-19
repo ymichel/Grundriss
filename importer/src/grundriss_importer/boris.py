@@ -5,6 +5,13 @@ Brandenburg: ein WFS https://isk.geobasis-bb.de/ows/boris_wfs mit allen Stichtag
              Attribute (BR_Bodenrichtwert) und Flächen (BR_BodenrichtwertFlaeche) getrennt, dl-de/by-2.0
 Hessen:      je Stichtag ein WFS https://www.gds.hessen.de/wfs2/boris/cgi-bin/brw/<JAHR>/wfs (GML, BRM 2.1,
              Geometrie am Objekt, UTM32), frei nach § 17 Abs. 4 BauGB-AV. Stichtage alle zwei Jahre.
+Hamburg:     ein WFS mit allen Jahrgängen (GML, UTM32), dl-de/by-2.0. Je Zone mehrere Werte (je Nutzung einer).
+Mecklenburg-Vorpommern: ein WFS mit dem aktuellen Stichtag, je Nutzungsart eine Ebene (GML, UTM33), CC BY 4.0
+Nordrhein-Westfalen: je Jahrgang ein ZIP mit Shapefile (UTM32), dl-de/zero-2.0
+Sachsen-Anhalt: je Stichtag ein ZIP mit CSV und WKT-Flächen (UTM32), dl-de/by-2.0. Stichtage alle zwei Jahre.
+Thüringen:   ein WFS mit allen Stichtagen (GML, UTM32), CC BY 4.0. Stichtage alle zwei Jahre.
+
+HH, NW, ST und TH laden ohne weitere Angabe nur den neuesten Stichtag, frühere mit --jahre.
 
 Abgleich je (Land, Stichtag): eine Zone bekommt nur dann eine neue Version, wenn sich ihr Hash
 aus Originalattributen und Geometrie ändert. Zonen eines im Lauf enthaltenen Stichtags, die in der
@@ -13,13 +20,20 @@ Quelle fehlen, bekommen gueltig_bis. Stichtage, die im Lauf nicht vorkommen, ble
 
 from __future__ import annotations
 
+import csv
 import gzip
+import hashlib
+import html
+import io
 import json
 import re
+import time
 import xml.etree.ElementTree as ET
+import zipfile
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -34,13 +48,30 @@ BB_URL = "https://isk.geobasis-bb.de/ows/boris_wfs"
 HE_URL = "https://www.gds.hessen.de/wfs2/boris/cgi-bin/brw/{jahr}/wfs"
 # Niedersachsen (mit Bremen): gleiches AdV-Modell wie Hessen, ein Dienst mit dem aktuellen Stichtag
 NI_URL = "https://opendata.lgln.niedersachsen.de/doorman/noauth/boris_wfs"
+HH_URL = "https://geodienste.hamburg.de/HH_WFS_Bodenrichtwerte"
+MV_URL = "https://www.geodaten-mv.de/dienste/bodenrichtwerte_wfs"
+MV_EBENEN = ("wohnbauflaeche", "gemischte_bauflaeche", "gewerbliche_bauflaeche", "sonderbauflaeche", "sanierungsgebiet",
+             "ewzkuerzelicklungsbereich", "soziale_stadt", "stadtumbau", "bebaute_flaeche_im_aussenbereich",
+             "ackerland", "gruenland", "forst")
+TH_URL = "https://www.geoproxy.geoportal-th.de/geoproxy/services/boris/boris_wfs"
+NW_BASIS = "https://www.opengeodata.nrw.de/produkte/infrastruktur_bauen_wohnen/boris/BRW/"
+# Die Download-Adressen enthalten eine laufende Nummer und stehen nur auf der Open-Data-Seite
+ST_SEITE = "https://www.lvermgeo.sachsen-anhalt.de/de/gdp-open-data.html"
 QUELLENANGABE = {
+    "HH": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung, Bodenrichtwerte, dl-de/by-2.0",
+    "MV": "© GeoBasis-DE/M-V, Gutachterausschüsse für Grundstückswerte in Mecklenburg-Vorpommern, Bodenrichtwerte, CC BY 4.0",
+    "NW": "Gutachterausschüsse für Grundstückswerte in Nordrhein-Westfalen, BORIS-NRW, dl-de/zero-2.0",
+    "ST": "© GeoBasis-DE / LVermGeo ST, Gutachterausschuss für Grundstückswerte in Sachsen-Anhalt, Bodenrichtwerte, dl-de/by-2.0",
+    "TH": "© GDI-Th, Gutachterausschüsse für Grundstückswerte in Thüringen, Bodenrichtwerte, CC BY 4.0",
     "BE": "Geoportal Berlin / Bodenrichtwerte (Gutachterausschuss für Grundstückswerte in Berlin), dl-de/zero-2.0",
     "BB": "GeoBasis-DE/LGB, Gutachterausschüsse für Grundstückswerte im Land Brandenburg, dl-de/by-2.0",
     "HE": "Gutachterausschüsse für Immobilienwerte in Hessen / HVBG, BORIS Hessen, frei nach § 17 Abs. 4 BauGB-AV",
     "NI": "Gutachterausschüsse für Grundstückswerte in Niedersachsen / LGLN, BORIS.NI, dl-de/by-2.0",
 }
-QUELL_SRID = {"HE": 25832, "NI": 25832}
+QUELL_SRID = {"HE": 25832, "NI": 25832, "HH": 25832, "NW": 25832, "ST": 25832, "TH": 25832}
+# Länder, deren Flächen als WKT bzw. WKB statt als GML in staging.boris_flaeche stehen
+OHNE_GML = ("MV", "NW", "ST")
+MIT_JAHREN = ("BE", "HE", "HH", "NW", "ST", "TH")
 
 GML = "{http://www.opengis.net/gml/3.2}"
 WFS_NS = "{http://www.opengis.net/wfs/2.0}"
@@ -76,6 +107,130 @@ def _be_jahrgaenge(client: httpx.Client, bis: int) -> dict[int, str]:
     return gefunden
 
 
+def _gleich(feld: str, wert: str) -> str:
+    return ('<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo>'
+            f"<fes:ValueReference>{feld}</fes:ValueReference><fes:Literal>{wert}</fes:Literal>"
+            "</fes:PropertyIsEqualTo></fes:Filter>")
+
+
+def hh_quelle(jahr: int) -> WfsQuelle:
+    return WfsQuelle(url=HH_URL, typename="app:lgv_brw_zoniert_alle", sort_by=None, srs="EPSG:25832",
+                     seitengroesse=10_000, format="gml", filter=_gleich("jahrgang", str(jahr)))
+
+
+def th_quelle(stichtag: str) -> WfsQuelle:
+    return WfsQuelle(url=TH_URL, typename="boris:bodenrichtwertzone", sort_by=None,
+                     srs="urn:ogc:def:crs:EPSG::25832", seitengroesse=2000, format="gml",
+                     filter=_gleich("boris:STICHTAG", stichtag))
+
+
+def th_stichtag(jahr: int) -> str:
+    """Bis 2020 gilt der 31.12., seit 2022 der 1.1. (jeweils gerade Jahre)."""
+    return f"{jahr}-12-31" if jahr <= 2020 else f"{jahr}-01-01"
+
+
+def nw_dateien(client: httpx.Client) -> dict[int, dict]:
+    """Jahrgang -> {url, stand, groesse}. Das aktuelle Paket trägt kein Jahr im Namen."""
+    r = client.get(NW_BASIS + "index.json")
+    r.raise_for_status()
+    gefunden, aktuell = {}, None
+    for ds in r.json()["datasets"]:
+        for f in ds["files"]:
+            m = re.fullmatch(r"BRW_(?:(\d{4})_)?EPSG25832_Shape\.zip", f["name"])
+            if m:
+                eintrag = {"url": NW_BASIS + f["name"], "stand": f["timestamp"][:10], "groesse": int(f["size"])}
+                if m.group(1):
+                    gefunden[int(m.group(1))] = eintrag
+                else:
+                    aktuell = eintrag
+    if not aktuell or not gefunden:
+        raise RuntimeError(f"Bodenrichtwert-Pakete unter {NW_BASIS} nicht gefunden (Aufbau geändert?)")
+    gefunden[max(gefunden) + 1] = aktuell
+    return gefunden
+
+
+def st_dateien(client: httpx.Client) -> dict[int, dict]:
+    """Jahr des Stichtags -> {url, stand} der vollständigen Pakete mit CSV (ab 31.12.2016)."""
+    r = client.get(ST_SEITE)
+    r.raise_for_status()
+    gefunden = {}
+    for pfad, zahl in re.findall(r'href="([^"]*/brw_(\d{8})(?:_v\d+)?\.zip)"', html.unescape(r.text)):
+        # mal JJJJMMTT, mal TTMMJJJJ
+        tag = f"{zahl[:4]}-{zahl[4:6]}-{zahl[6:]}" if zahl[:2] == "20" and zahl[4:6] in ("01", "12") else f"{zahl[4:]}-{zahl[2:4]}-{zahl[:2]}"
+        stichtag = date.fromisoformat(tag)
+        if stichtag >= date(2016, 12, 31):
+            gefunden[stichtag.year] = {"url": str(httpx.URL(ST_SEITE).join(pfad)), "stand": tag, "groesse": None}
+    if not gefunden:
+        raise RuntimeError(f"Keine Bodenrichtwert-Pakete auf {ST_SEITE} gefunden (Seitenaufbau geändert?)")
+    return gefunden
+
+
+def _paket_laden(client: httpx.Client, paket: dict, ordner: Path) -> dict:
+    """Lädt ein ZIP nach ordner/paket.zip, setzt einen abgebrochenen Download fort."""
+    ordner.mkdir(parents=True, exist_ok=True)
+    ziel, tmp = ordner / "paket.zip", ordner / "paket.tmp"
+    merker = ordner / "paket.json"
+    alt = json.loads(merker.read_text()) if merker.exists() else None
+    if alt and {k: alt[k] for k in paket} != paket:
+        for d in (ziel, tmp):
+            d.unlink(missing_ok=True)
+        alt = None
+    if alt and ziel.exists():
+        return alt
+    meta = alt or {**paket, "abgerufen": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    merker.write_text(json.dumps(meta, indent=2))
+    for versuch in range(1, 7):
+        start = tmp.stat().st_size if tmp.exists() else 0
+        try:
+            with client.stream("GET", paket["url"], headers={"Range": f"bytes={start}-"} if start else {}) as r:
+                if r.status_code != 416:  # 416: schon vollständig
+                    r.raise_for_status()
+                    gesamt = start + int(r.headers.get("content-length", 0)) if r.status_code == 206 else int(r.headers.get("content-length", 0))
+                    gemeldet = time.monotonic()
+                    with tmp.open("ab" if r.status_code == 206 else "wb") as f:
+                        for block in r.iter_bytes(1 << 20):
+                            f.write(block)
+                            if time.monotonic() - gemeldet > 20:
+                                gemeldet = time.monotonic()
+                                print(f"  {f.tell() / 1e6:.0f} von {gesamt / 1e6:.0f} MB", flush=True)
+            with zipfile.ZipFile(tmp) as z:
+                if z.testzip():
+                    raise zipfile.BadZipFile("beschädigt")
+            tmp.rename(ziel)
+            return meta
+        except (httpx.HTTPError, zipfile.BadZipFile) as fehler:
+            if isinstance(fehler, zipfile.BadZipFile):
+                tmp.unlink(missing_ok=True)
+            if versuch == 6:
+                raise
+            print(f"  Fehler ({fehler}), neuer Versuch in {2 ** versuch} s …", flush=True)
+            time.sleep(2 ** versuch)
+    raise AssertionError("unerreichbar")
+
+
+def _auswahl(land: str, vorhanden: list[int], jahre: list[int] | None) -> list[int]:
+    if not jahre:
+        return [max(vorhanden)]
+    fehlend = sorted(set(jahre) - set(vorhanden))
+    if fehlend:
+        raise SystemExit(f"{land}: nicht vorhanden: {fehlend}. Angeboten werden {sorted(vorhanden)}.")
+    return sorted(jahre)
+
+
+def angebotene_jahre(client: httpx.Client, land: str, bis: int) -> list[int]:
+    """Jahrgänge, die HH, NW, ST und TH derzeit anbieten."""
+    if land == "NW":
+        return sorted(nw_dateien(client))
+    if land == "ST":
+        return sorted(st_dateien(client))
+    if land == "HH":
+        # ab 2022 gilt der 1.1. des Jahrgangs als Stichtag; frühere Jahrgänge zählen anders und fehlen hier
+        kandidaten = [(j, hh_quelle(j)) for j in range(2022, bis + 1)]
+    else:
+        kandidaten = [(j, th_quelle(th_stichtag(j))) for j in range(2008, bis + 1, 2)]
+    return [j for j, q in kandidaten if wfs.anzahl_treffer(client, q)]
+
+
 def herunterladen(basis: Path, land: str, abrufdatum: date, jahre: list[int] | None = None) -> tuple[Path, dict]:
     ordner = basis / (abrufdatum.isoformat() + (f"_jahre-{'-'.join(map(str, jahre))}" if jahre else ""))
     teile: dict[str, dict] = {}
@@ -90,7 +245,7 @@ def herunterladen(basis: Path, land: str, abrufdatum: date, jahre: list[int] | N
             teile[str(jahr)] = wfs.herunterladen(q, ordner / str(jahr))
     elif land == "BB":
         if jahre:
-            raise SystemExit("--jahre gibt es nur für Berlin")
+            raise SystemExit(f"--jahre gibt es nur für {', '.join(MIT_JAHREN)}")
         print(f"BORIS Brandenburg -> {ordner}")
         for typ in ("BR_Bodenrichtwert", "BR_BodenrichtwertFlaeche"):
             # Der Dienst kann nicht sortieren. Das Paging ist trotzdem reproduzierbar; die
@@ -113,12 +268,31 @@ def herunterladen(basis: Path, land: str, abrufdatum: date, jahre: list[int] | N
         q = WfsQuelle(url=NI_URL, typename="boris:BR_BodenrichtwertZonal", sort_by=None,
                       srs="urn:ogc:def:crs:EPSG::25832", seitengroesse=5000, format="gml")
         teile["aktuell"] = wfs.herunterladen(q, ordner / "aktuell")
+    elif land == "MV":
+        if jahre:
+            raise SystemExit(f"--jahre gibt es nur für {', '.join(MIT_JAHREN)}")
+        print(f"BORIS Mecklenburg-Vorpommern -> {ordner}")
+        for ebene in MV_EBENEN:
+            q = WfsQuelle(url=MV_URL, typename=f"boris:{ebene}", sort_by=None, seitengroesse=5000, format="gml")
+            teile[ebene] = wfs.herunterladen(q, ordner / ebene)
+    elif land in ("HH", "NW", "ST", "TH"):
+        with httpx.Client(timeout=300, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
+            auswahl = _auswahl(land, angebotene_jahre(client, land, abrufdatum.year + 1), jahre)
+            print(f"BORIS {land}: {', '.join(map(str, auswahl))} -> {ordner}", flush=True)
+            for jahr in auswahl:
+                if land in ("NW", "ST"):
+                    pakete = nw_dateien(client) if land == "NW" else st_dateien(client)
+                    teile[str(jahr)] = _paket_laden(client, pakete[jahr], ordner / str(jahr))
+                else:
+                    q = hh_quelle(jahr) if land == "HH" else th_quelle(th_stichtag(jahr))
+                    teile[str(jahr)] = wfs.herunterladen(q, ordner / str(jahr))
     else:
         raise SystemExit(f"Für {land} gibt es keinen BORIS-Importer")
 
     meta = {
         "land": land,
-        "url": {"BB": BB_URL, "BE": BE_URL, "HE": HE_URL, "NI": NI_URL}[land],
+        "url": {"BB": BB_URL, "BE": BE_URL, "HE": HE_URL, "NI": NI_URL, "HH": HH_URL, "MV": MV_URL, "NW": NW_BASIS,
+                "ST": ST_SEITE, "TH": TH_URL}[land],
         "teile": teile,
         "vollstaendig": not jahre,
         "abgerufen": min(t["abgerufen"] for t in teile.values()),
@@ -198,6 +372,89 @@ def he_zonen_lesen(ordner: Path) -> Iterator[tuple[str, str, dict, str]]:
             yield zone_id, f"{jahr_ordner.name}:{zone_id}", attr, gml
 
 
+# Kontaktdaten und Darstellung: gehören nicht zum Wert und würden bei jeder neuen Telefonnummer neue Fassungen erzeugen
+_WEGLASSEN = re.compile(r"GUTACHTERAUSSCHUSS_|LEBENSZEITBEGINNT$|.*_GFI$|GML_ID$")
+
+
+_MV_MERKMALE = ("anukuerzel", "enukuerzel", "bawkuerzel", "gezkon", "wgfkon", "grzkon", "bmzkon", "flaekon", "tiekon")
+
+
+def _wkt(el: ET.Element) -> str | None:
+    """Flächen eines GML-Elements als WKT, ohne entartete Ringe (unter vier Punkten), an denen PostGIS scheitert."""
+    polygone = []
+    for polygon in el.iter(GML + "Polygon"):
+        ringe = []
+        for rand in polygon:
+            werte = (rand.findtext(f".//{GML}posList") or "").split()
+            punkte = [f"{x} {y}" for x, y in zip(werte[::2], werte[1::2])]
+            if punkte and punkte[0] != punkte[-1]:
+                punkte.append(punkte[0])
+            if len(punkte) >= 4:
+                ringe.append("(" + ",".join(punkte) + ")")
+            elif _lokal(rand.tag) == "exterior":
+                break
+        if ringe:
+            polygone.append("(" + ",".join(ringe) + ")")
+    return "MULTIPOLYGON(" + ",".join(polygone) + ")" if polygone else None
+
+
+def flache_zonen_lesen(ordner: Path, land: str) -> Iterator[tuple[str, str, dict, str | None]]:
+    """(zone_id, flaeche_id, Attribute, GML) aus Diensten mit flachen Objekten (HH, MV, TH)."""
+    gesehen: Counter = Counter()
+    for teil in sorted(p for p in ordner.iterdir() if p.is_dir()):
+        for obj in _members(teil, "gml.gz"):
+            attr, gml = {}, None
+            for kind in obj:
+                name = _lokal(kind.tag)
+                if len(kind):
+                    if name.lower() in ("geom", "geom_zone") or (land == "MV" and name != "boundedBy"):
+                        gml = _wkt(kind) if land == "MV" else ET.tostring(list(kind)[0], encoding="unicode")
+                elif kind.text and kind.text.strip() and not _WEGLASSEN.match(name):
+                    attr[name] = kind.text.strip()
+            if land == "MV":
+                # Der Dienst liefert keine Kennung: Ebene und Fläche bestimmen die Zone. Liegen mehrere Werte auf
+                # derselben Fläche, unterscheiden sie Nutzung und Maß der Bebauung, zuletzt eine laufende Nummer.
+                attr["ebene"] = teil.name
+                kennung = hashlib.sha256("|".join([teil.name, *(attr.get(k, "") for k in _MV_MERKMALE), gml or ""]).encode()).hexdigest()[:16]
+                gesehen[kennung] += 1
+                zone_id = kennung if gesehen[kennung] == 1 else f"{kennung}-{gesehen[kennung]}"
+            else:
+                zone_id = attr["richtwertnummer"] if land == "HH" else obj.attrib[GML + "id"].rsplit(".", 1)[-1]
+            yield zone_id, f"{teil.name}:{zone_id}", attr, gml
+
+
+def st_zonen_lesen(ordner: Path) -> Iterator[tuple[str, str, dict, str | None]]:
+    csv.field_size_limit(1 << 30)
+    for teil in sorted(p for p in ordner.iterdir() if p.is_dir()):
+        with zipfile.ZipFile(teil / "paket.zip") as z:
+            namen = [n for n in z.namelist() if re.search(r"(^|/)br_15_[^/]*\.csv$", n)]
+            if len(namen) != 1:
+                raise RuntimeError(f"{teil / 'paket.zip'}: CSV mit den Zonen nicht gefunden ({namen})")
+            with z.open(namen[0]) as f:
+                for zeile in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig", newline=""), delimiter="|"):
+                    flaeche = zeile.pop("KOORWERT")
+                    attr = {k: v for k, v in zeile.items() if k and v}
+                    # Gutachterausschuss und Nummer: der Gemeindeschlüssel fehlt bei einzelnen Zonen
+                    zone_id = f"{attr['GASL']}-{attr['WNUM']}"
+                    yield zone_id, f"{teil.name}:{zone_id}", attr, flaeche or None
+
+
+def nw_zonen_lesen(ordner: Path) -> Iterator[tuple[str, str, dict, str | None]]:
+    import pyogrio
+
+    for teil in sorted(p for p in ordner.iterdir() if p.is_dir()):
+        with zipfile.ZipFile(teil / "paket.zip") as z:
+            namen = [n for n in z.namelist() if n.endswith("_Polygon.shp")]
+        if len(namen) != 1:
+            raise RuntimeError(f"{teil / 'paket.zip'}: Shapefile mit den Zonen nicht gefunden ({namen})")
+        meta, _, geometrien, felder = pyogrio.raw.read(f"/vsizip/{teil / 'paket.zip'}/{namen[0]}")
+        spalten = list(zip(meta["fields"], felder))
+        for i, wkb in enumerate(geometrien):
+            attr = {str(name): str(werte[i]) for name, werte in spalten if werte[i] not in (None, "")}
+            zone_id = f"{attr['GESL']}-{attr['WNUM']}"
+            yield zone_id, f"{teil.name}:{zone_id}", attr, wkb.hex() if wkb is not None else None
+
+
 def staging_laden(conn: psycopg.Connection, land: str, ordner: Path) -> int:
     n = 0
     with conn.cursor() as cur:
@@ -216,16 +473,25 @@ def staging_laden(conn: psycopg.Connection, land: str, ordner: Path) -> int:
                     if gml:
                         flaechen.append((flaeche_id, gml))
                     n += 1
+            elif land in ("HH", "MV", "TH", "ST", "NW"):
+                flaechen = []
+                leser = {"ST": st_zonen_lesen, "NW": nw_zonen_lesen}.get(land) or (lambda o: flache_zonen_lesen(o, land))
+                for zone_id, flaeche_id, attr, flaeche in leser(ordner):
+                    cp.write_row((land, zone_id, flaeche_id, json.dumps(attr, ensure_ascii=False), None))
+                    if flaeche:
+                        flaechen.append((flaeche_id, flaeche))
+                    n += 1
             else:
                 for zone_id, flaeche_id, attr in bb_zonen_lesen(ordner):
                     cp.write_row(("BB", zone_id, flaeche_id, json.dumps(attr, ensure_ascii=False), None))
                     n += 1
-        if land in ("HE", "NI"):
+        if land not in ("BE", "BB"):
             with cur.copy("COPY staging.boris_flaeche (flaeche_id, gml) FROM STDIN") as cp:
                 for row in flaechen:
                     cp.write_row(row)
             teile = json.loads((ordner / "meta.json").read_text())["teile"]
-            erwartet = sum(t["anzahl_quelle"] for t in teile.values())
+            # Pakete (NW, ST) nennen keine Anzahl; dort sichert die Prüfsumme des ZIP die Vollständigkeit
+            erwartet = sum(t["anzahl_quelle"] for t in teile.values()) if land not in ("NW", "ST") else n
             cur.execute("SELECT count(DISTINCT flaeche_id) FROM staging.boris_brw")
             eindeutig = cur.fetchone()[0]
             if eindeutig != erwartet or n != erwartet:
@@ -326,13 +592,102 @@ SPALTEN["HE"] = {
 SPALTEN["NI"] = SPALTEN["HE"]
 
 
+def _nutzung(code: str, zusatz: str) -> str:
+    return f"""concat_ws(' – ', coalesce((SELECT min(bezeichnung) FROM boris.code_art_nutzung
+                                   WHERE bezeichnung LIKE '%(' || ({code}) || ')'), {code}), nullif({zusatz}, ''))"""
+
+
+SPALTEN["HH"] = {
+    "stichtag": "make_date((a->>'jahrgang')::int, 1, 1)",
+    "zonen_nr": "a->>'richtwertnummer'",
+    "zonen_name": "a->>'stadtteil'",
+    "brw": "(a->>'richtwert_euro')::numeric",
+    "entwicklungszustand": "split_part(a->>'entwicklungszustand', ' ', 1)",
+    "nutzung": "a->>'nutzung_kombiniert'",
+    # Hamburg führt alles Bauland als „M“, je Zone mit einem Wert je Gebäudeart. Wohnen geht vor; Läden und
+    # Geschäftshäuser sind teils nur Wertanteile des Erdgeschosses und dürfen den Bodenwert nicht bestimmen.
+    "nutzung_code": """CASE WHEN a->>'nutzung' <> 'M' THEN a->>'nutzung'
+                            WHEN a->>'nutzung_ergaenzung' IN ('EFH', 'MFH') THEN 'W-' || (a->>'nutzung_ergaenzung')
+                            WHEN a->>'nutzung_ergaenzung' = 'PL' THEN 'G-PL'
+                            ELSE concat_ws('-', 'M', a->>'nutzung_ergaenzung') END""",
+    "beitragszustand": "a->>'beitragszustand'",
+    "gfz": "boris.zahl_text(a->>'geschossfl_zahl')",
+    "grz": "NULL::numeric",
+    "flaeche_ref": "boris.zahl_text(a->>'grdstk_flaeche')",
+    "tiefe_ref": "NULL::numeric",
+    "vollgeschosse": "NULL::text",
+    "gemeinde": "a->>'bezirk'",
+}
+SPALTEN["MV"] = {
+    "stichtag": "to_date(a->>'stag', 'DD.MM.YYYY')",
+    "zonen_nr": "'ohne Nummer (' || left(s.zone_id, 6) || substr(s.zone_id, 17) || ')'",
+    "zonen_name": "concat_ws(', ', nullif(a->>'otn', ''), a->>'class')",
+    "brw": "boris.zahl_text(a->>'brwkon')",
+    "entwicklungszustand": "a->>'ewzkuerzel'",
+    "nutzung": _nutzung("a->>'anukuerzel'", "a->>'enukuerzel'"),
+    "nutzung_code": "a->>'anukuerzel'",
+    "beitragszustand": "a->>'bazkuerzel'",
+    "gfz": "boris.zahl_text(a->>'wgfkon')",
+    "grz": "boris.zahl_text(a->>'grzkon')",
+    "flaeche_ref": "boris.zahl_text(a->>'flaekon')",
+    "tiefe_ref": "boris.zahl_text(a->>'tiekon')",
+    "vollgeschosse": "a->>'gezkon'",
+    "gemeinde": "a->>'otn'",
+}
+SPALTEN["TH"] = {
+    "stichtag": "(a->>'STICHTAG')::date",
+    "zonen_nr": "a->>'BODENRICHTWERTNUMMER'",
+    "zonen_name": "a->>'BODENRICHTWERTZONENAME'",
+    "brw": "boris.zahl_text(a->>'BODENRICHTWERT')",
+    "entwicklungszustand": "boris.kuerzel_klammer(a->>'ENTWICKLUNGSZUSTAND')",
+    "nutzung": "concat_ws(' – ', a->>'NUTZUNG_ART', a->>'NUTZUNG_ERGAENZUNG')",
+    "nutzung_code": "a->>'NUTZUNGSART'",
+    "beitragszustand": "boris.kuerzel_klammer(a->>'BEITRAGSRECHTLICHERZUSTAND')",
+    "gfz": "boris.zahl_text(coalesce(a->>'WERTRELEVANTEGESCHOSSFLAECHENZAHL', a->>'GESCHOSSFLAECHENZAHL'))",
+    "grz": "boris.zahl_text(a->>'GRUNDFLAECHENZAHL')",
+    "flaeche_ref": "boris.zahl_text(a->>'FLAECHE')",
+    "tiefe_ref": "boris.zahl_text(a->>'TIEFE')",
+    "vollgeschosse": "a->>'VOLLGESCHOSSZAHL'",
+    "gemeinde": "a->>'GEMEINDE'",
+}
+# CSV nach der bundesweiten Vereinbarung zum Datenaustausch (BEIT: 1 frei, 2 ebf, 3 ebp)
+SPALTEN["ST"] = {
+    "stichtag": "to_date(a->>'STAG', 'DD.MM.YYYY')",
+    "zonen_nr": "concat_ws('-', a->>'GENU', a->>'WNUM')",
+    "zonen_name": "coalesce(a->>'BRZNAME', a->>'ORTST')",
+    "brw": "boris.zahl_text(a->>'BRW')",
+    "entwicklungszustand": "a->>'ENTW'",
+    "nutzung": _nutzung("a->>'NUTA'", "a->>'ERGNUTA'"),
+    "nutzung_code": "a->>'NUTA'",
+    "beitragszustand": "a->>'BEIT'",
+    "gfz": "boris.zahl_text(coalesce(a->>'WGFZ', a->>'GFZ'))",
+    "grz": "boris.zahl_text(a->>'GRZ')",
+    "flaeche_ref": "boris.zahl_text(a->>'FLAE')",
+    "tiefe_ref": "boris.zahl_text(a->>'GTIE')",
+    "vollgeschosse": "a->>'GEZ'",
+    "gemeinde": "a->>'GESL'",
+}
+SPALTEN["NW"] = {
+    **SPALTEN["ST"],
+    "stichtag": "(a->>'STAG')::date",
+    "zonen_nr": "a->>'WNUM'",
+    "zonen_name": "coalesce(a->>'BZN', a->>'ORTST')",
+    # 0 steht in einigen Gemeinden für „keine Angabe“
+    "gfz": "nullif(boris.zahl_text(a->>'GFZ'), 0)",
+    "grz": "nullif(boris.zahl_text(a->>'GRZ'), 0)",
+    "flaeche_ref": "nullif(boris.zahl_text(a->>'FLAE'), 0)",
+    "tiefe_ref": "nullif(boris.zahl_text(a->>'GTIE'), 0)",
+}
+
+
 def abgleichen(conn: psycopg.Connection, land: str, abrufdatum: date, meta: dict, ordner: Path,
                erzwingen: bool = False) -> Ergebnis:
     spalten = SPALTEN[land]
     ausdruecke = ",\n                       ".join(f"{e} AS {n}" for n, e in spalten.items())
+    lesen = "f.gml::geometry" if land in OHNE_GML else "ST_GeomFromGML(f.gml)"
     geom_expr = (
         "ST_SetSRID(ST_GeomFromGeoJSON(s.geojson), 25833)" if land == "BE"
-        else f"(SELECT ST_Transform(ST_SetSRID(ST_GeomFromGML(f.gml), {QUELL_SRID.get(land, 25833)}), 25833) "
+        else f"(SELECT ST_Transform(ST_SetSRID({lesen}, {QUELL_SRID.get(land, 25833)}), 25833) "
              "FROM staging.boris_flaeche f WHERE f.flaeche_id = s.flaeche_id)"
     )
 

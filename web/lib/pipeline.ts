@@ -19,8 +19,8 @@ const VEREINFACHT = ["HE", "NW", "NI", "SN", "MV", "RP", "ST", "TH", "HH"];
 export function pipelines(land: string): Art[] {
   const arten: Art[] = [];
   if (["BE", "BB", ...VEREINFACHT].includes(land)) arten.push("alkis_flurstuecke", "adressen");
-  if (["BE", "BB", "HE", "NI"].includes(land)) arten.push("boris");
-  if (["BE", "BB", "HE", "HH", "NW", "NI", "MV", "SN", "RP", "ST"].includes(land)) arten.push("lod2");
+  if (["BE", "BB", "HE", "HH", "MV", "NI", "NW", "ST", "TH"].includes(land)) arten.push("boris");
+  if (["BE", "BB", "HE", "HH", "NW", "NI", "MV", "SN", "RP", "ST", "TH"].includes(land)) arten.push("lod2");
   if (["BE", "BB", "HE", "HH", "MV"].includes(land)) arten.push("bplan");
   return arten;
 }

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 import httpx
@@ -82,7 +83,15 @@ def bodenrichtwerte(client: httpx.Client, land: str, lauf: dict, jahr_lokal: int
             if r.status_code == 200 and "<Name>" in r.text:
                 return Befund("neuer", f"Jahrgang {jahr}", f"Jahrgang {jahr_lokal}", methode)
         return Befund("aktuell", f"Jahrgang {jahr_lokal}", f"Jahrgang {jahr_lokal}", methode)
+    if land in ("HH", "NW", "ST", "TH"):
+        methode = "Gibt es online einen jüngeren Jahrgang?"
+        neuester = max(boris.angebotene_jahre(client, land, date.today().year + 1))
+        return Befund("neuer" if not jahr_lokal or neuester > jahr_lokal else "aktuell", f"Jahrgang {neuester}",
+                      f"Jahrgang {jahr_lokal}" if jahr_lokal else None, methode)
     meta = _roh_meta(lauf)
+    if land == "MV":
+        online = sum(_hits(client, boris.MV_URL, f"boris:{e}") for e in boris.MV_EBENEN)
+        return _anzahl(online, sum(t["anzahl_quelle"] for t in meta["teile"].values()) if meta else None)
     if land == "BB":
         online = _hits(client, boris.BB_URL, "br:BR_Bodenrichtwert")
         lokal = meta["teile"]["BR_Bodenrichtwert"]["anzahl_quelle"] if meta else None

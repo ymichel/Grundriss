@@ -65,8 +65,14 @@ BUBASE = "{http://inspire.ec.europa.eu/schemas/bu-base/4.0}"
 RP_META4 = "https://geobasis-rlp.de/data/geb3dlo/current/meta4/geb3dlo_gml_07.meta4"
 # Mecklenburg-Vorpommern: ATOM-Feed des LAIV, rund 6.300 ZIPs (je Kachel 2 × 2 km, CityGML 1.0, UTM33), CC BY 4.0
 MV_ATOM = "https://www.geodaten-mv.de/dienste/gebaeude_atom?type=dataset&id=8397b554-5cb9-4274-8be8-c20490d9a6e8"
-SRID = {"BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832, "NI": 25832, "MV": 25833, "SN": 25833, "RP": 25832, "ST": 25832}
+# Thüringen: rund 4.300 ZIPs je Kachel 2 × 2 km (CityGML 1.0, UTM32) bei opengeodata.thueringen.de, CC BY 4.0.
+# Die Übersicht der Downloadseite nennt die Kacheln (höchstens 200 je Anfrage), ihr Datum ist aber veraltet:
+# Stand und Größe kommen deshalb aus den Kopfzeilen der Dateien selbst.
+TH_UEBERSICHT = "https://opengeodata.thueringen.de/gaialight-th/_apps/dladownload/_ajax/overview.php"
+TH_BASIS = "https://opengeodata.thueringen.de/3dgebaeude/LoD2/"
+SRID = {"TH": 25832, "BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832, "NI": 25832, "MV": 25833, "SN": 25833, "RP": 25832, "ST": 25832}
 QUELLENANGABE = {
+    "TH": "© GDI-Th, Landesamt für Bodenmanagement und Geoinformation Thüringen, 3D-Gebäudemodell LoD2, CC BY 4.0",
     "BE": "Geoportal Berlin / 3D-Gebäudemodelle LoD2, dl-de/zero-2.0",
     "BB": "GeoBasis-DE/LGB, dl-de/by-2.0 (www.govdata.de/dl-de/by-2-0)",
     "HH": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), 3D-Gebäudemodell LoD2-DE, dl-de/by-2.0",
@@ -109,6 +115,8 @@ def kachelliste(client: httpx.Client, land: str) -> dict[str, dict]:
         return {u.rsplit("/", 1)[1]: {"url": u, "stand": stand, "groesse": None} for u in urls}
     if land == "SN":
         return _sn_kacheln(client)
+    if land == "TH":
+        return _th_kacheln(client)
     if land == "ST":
         r = client.get(ST_BASIS + "datasetlod2.xml")
         r.raise_for_status()
@@ -168,6 +176,50 @@ def _sn_kacheln(client: httpx.Client) -> dict[str, dict]:
             kacheln[name] = {"url": SN_DAV + name, "stand": stand, "groesse": int(x.findtext(f".//{d}getcontentlength"))}
     if not kacheln:
         raise RuntimeError(f"Keine LoD2-Kacheln unter {SN_DAV} gefunden (Freigabe geändert?)")
+    return kacheln
+
+
+def _th_kacheln(client: httpx.Client) -> dict[str, dict]:
+    """Kachelnamen aus der Übersicht (Fenster 20 × 20 km), Stand und Größe je Datei per HEAD."""
+    def holen(methode: str, url: str, **kw) -> httpx.Response:
+        for versuch in range(1, 5):
+            try:
+                r = client.request(methode, url, **kw)
+                if r.status_code == 404:
+                    return r
+                r.raise_for_status()
+                return r
+            except httpx.HTTPError:
+                if versuch == 4:
+                    raise
+                time.sleep(2 ** versuch)
+        raise AssertionError("unerreichbar")
+
+    def fenster(ecke: tuple[int, int]) -> set[str]:
+        x, y = ecke
+        params = [("crs", "EPSG:25832"), ("type[]", "geb3d")] + [("bbox[]", v) for v in (x, y, x + 20000, y + 20000)]
+        d = holen("GET", TH_UEBERSICHT, params=params).json()
+        if not d.get("success"):
+            raise RuntimeError(f"Kachelübersicht Thüringen: {d.get('message')}")
+        return {f["properties"]["title"] for f in (d["result"] or {}).get("features") or []}
+
+    def kopf(titel: str) -> tuple[str, dict] | None:
+        m = re.fullmatch(r"(\d\d)(\d{3})_(\d{4})_2x2km", titel)
+        if not m:
+            raise RuntimeError(f"Unbekannter Kachelname {titel!r} (Aufbau geändert?)")
+        name = "LoD2_{}_{}_{}_2_TH.zip".format(*m.groups())
+        r = holen("HEAD", TH_BASIS + name)
+        if r.status_code == 404:
+            return None  # Kachel ohne Gebäude
+        stand = datetime.strptime(r.headers["last-modified"], "%a, %d %b %Y %H:%M:%S %Z").date().isoformat()
+        return name, {"url": TH_BASIS + name, "stand": stand, "groesse": int(r.headers["content-length"])}
+
+    ecken = [(x, y) for x in range(550000, 780000, 20000) for y in range(5540000, 5740000, 20000)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        titel = sorted(set().union(*pool.map(fenster, ecken)))
+        kacheln = dict(k for k in pool.map(kopf, titel) if k)
+    if not kacheln:
+        raise RuntimeError(f"Keine LoD2-Kacheln unter {TH_UEBERSICHT} gefunden (Aufbau geändert?)")
     return kacheln
 
 
@@ -302,7 +354,7 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
                 raise
     _index_schreiben(index_datei, index)
     meta = {
-        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HH": HH_CKAN, "NW": NW_BASIS, "NI": NI_BUCKET, "MV": MV_ATOM, "SN": SN_DAV, "RP": RP_META4, "ST": ST_BASIS}[land],
+        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HH": HH_CKAN, "NW": NW_BASIS, "NI": NI_BUCKET, "MV": MV_ATOM, "SN": SN_DAV, "RP": RP_META4, "ST": ST_BASIS, "TH": TH_BASIS}[land],
         "kacheln": sorted(auswahl),
         "stand": max(k["stand"] for k in auswahl.values()),
         "vollstaendig": not limit,

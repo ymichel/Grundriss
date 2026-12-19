@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { datenOrdner, pool } from "@/lib/db";
 import { arbeiterSicherstellen, istOffen, liste, type Schritt } from "@/lib/auftraege";
 import { ARTEN as PIPELINE_ARTEN, laeuft as importerLaeuft, onlinePruefen, onlinePruefungLaeuft, pipelines } from "@/lib/pipeline";
+import { LUFTBILDER } from "@/lib/luftbild";
 import Aktualisieren from "./Aktualisieren";
 import Auftraege, { type GruppenAnsicht } from "./Auftraege";
 import Knoepfe from "./Knoepfe";
@@ -167,6 +168,7 @@ const KEIN_BPLAN_DIENST = "kein landesweiter Dienst, nur einzelne Kommunen";
 const ZELLE: Record<string, string> = {
   "BY:alkis_flurstuecke": "kostenpflichtig", "BY:boris": "kostenpflichtig", "BY:adressen": "kostenpflichtig",
   "SN:boris": "kein offener Download, nur Kartendienst",
+  "RP:boris": "offener Dienst nur mit Zonen, ohne Werte",
   "SH:boris": "nicht offen: nur Ansicht, Weitergabe genehmigungs- und kostenpflichtig",
   "SL:boris": "nicht offen: nur Ansicht im Geoportal",
   "BW:boris": "kein Download: BORIS-BW nur zur Ansicht",
@@ -174,12 +176,10 @@ const ZELLE: Record<string, string> = {
   "HE:bplan": "nur Kommunen mit eigenem Dienst",
   "NW:bplan": KEIN_BPLAN_DIENST, "NI:bplan": KEIN_BPLAN_DIENST, "RP:bplan": KEIN_BPLAN_DIENST,
   "SN:bplan": KEIN_BPLAN_DIENST, "ST:bplan": KEIN_BPLAN_DIENST, "TH:bplan": KEIN_BPLAN_DIENST,
-  "TH:lod2": "Landesdienst zeitweise gestört, Einbau folgt",
 };
-const LUFTBILD: Record<string, string> = { BE: "live vom Geoportal Berlin, nicht lokal", BB: "live vom LGB, nicht lokal", HE: "live von der HVBG, nicht lokal" };
 // Grundregel: jede Landes-Pipeline sieht alle Datenarten vor. Was es nicht gibt, steht hier
 // ausdrücklich; alles andere ohne Pipeline gilt als „noch nicht eingebaut“.
-const NICHT_OFFEN = new Set(["BY:alkis_flurstuecke", "BY:boris", "BY:adressen", "SH:boris", "SL:boris", "BW:boris", "SN:boris"]);
+const NICHT_OFFEN = new Set(["BY:alkis_flurstuecke", "BY:boris", "BY:adressen", "SH:boris", "SL:boris", "BW:boris", "SN:boris", "RP:boris"]);
 const nochNicht = <><span className="marke-offen">noch nicht eingebaut</span></>;
 
 const zahl = (n: number | string) => Number(n).toLocaleString("de-DE");
@@ -339,7 +339,8 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
                   </td>
                 );
               })}
-              <td className={LUFTBILD[l.kuerzel] ? "" : "leer"}>{LUFTBILD[l.kuerzel] ? <>Dienst (DOP 20 cm)<div className="klein">{LUFTBILD[l.kuerzel]}</div></> : nochNicht}</td>
+              <td className={LUFTBILDER[l.kuerzel] ? "" : "leer"}>{LUFTBILDER[l.kuerzel]
+                ? <>Dienst (DOP 20 cm)<div className="klein">live von {LUFTBILDER[l.kuerzel].anbieter}, nicht lokal</div></> : nochNicht}</td>
             </tr>
           ))}
           </tbody>
@@ -357,6 +358,15 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
               <td>{ARTEN.map((a) => zelle.get(`${l.kuerzel}:${a.quelle}`)).filter((z) => z?.quellenangabe)
                 .map((z) => <div key={z!.quelle} className="klein"><strong>{ARTEN.find((a) => a.quelle === z!.quelle)?.titel}:</strong> {z!.quellenangabe}</div>)}</td>
             </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h3 id="luftbilder">Luftbilder</h3>
+      <table className="quellen">
+        <tbody>
+          {laender.rows.filter((l) => LUFTBILDER[l.kuerzel]).map((l) => (
+            <tr key={l.kuerzel}><th>{l.name}</th><td className="klein">{LUFTBILDER[l.kuerzel].quelle}</td></tr>
           ))}
         </tbody>
       </table>

@@ -127,11 +127,15 @@ Jeder Importlauf speichert seine Quellenangabe in `meta.import_lauf.quellenangab
 | Berlin | Geoportal Berlin (WFS) | Geoportal Berlin (WFS je Jahrgang) | dl-de/zero-2.0 |
 | Brandenburg | LGB, Shape-Pakete je Kreis | LGB BORIS (WFS) | dl-de/by-2.0, Quellenangabe Pflicht |
 | Hessen | HVBG | BORIS Hessen | frei nach § 18 HVGG bzw. § 17 BauGB-AV |
-| Nordrhein-Westfalen | Geobasis NRW | – | dl-de/zero-2.0 |
+| Nordrhein-Westfalen | Geobasis NRW | BORIS-NRW (Shapefile je Jahrgang) | dl-de/zero-2.0 |
 | Niedersachsen | LGLN | BORIS.NI | CC BY 4.0 bzw. dl-de/by-2.0 |
-| Sachsen, Sachsen-Anhalt, Rheinland-Pfalz, Thüringen, Mecklenburg-Vorpommern, Hamburg | jeweiliges Landesamt | – | je Land, siehe Quellenvermerk |
+| Hamburg | LGV Hamburg | LGV Hamburg (WFS) | dl-de/by-2.0 |
+| Mecklenburg-Vorpommern | LAiV | LAiV (WFS) | CC BY 4.0 |
+| Sachsen-Anhalt | LVermGeo ST | LVermGeo ST (CSV je Stichtag) | dl-de/by-2.0 |
+| Thüringen | TLBG | TLBG (WFS) | Bodenrichtwerte und Gebäude CC BY 4.0 |
+| Sachsen, Rheinland-Pfalz | jeweiliges Landesamt | – | je Land, siehe Quellenvermerk |
 
-Grundkarte: basemap.de (© GeoBasis-DE / BKG, CC BY 4.0). Landesgrenzen: BKG VG250 (dl-de/by-2.0).
+Grundkarte: basemap.de (© GeoBasis-DE / BKG, CC BY 4.0). Luftbilder: live aus den Kartendiensten der Landesvermessungen, Quellen auf der Seite „Daten“. Landesgrenzen: BKG VG250 (dl-de/by-2.0).
 Bayern stellt Flurstücke und Bodenrichtwerte nur kostenpflichtig bereit und wird nicht unterstützt.
 Bebauungspläne kommen aus kommunalen Diensten; einige davon erlauben nur eine nicht kommerzielle Nutzung,
 Grundriss markiert solche Pläne im Steckbrief.
@@ -183,7 +187,7 @@ Tabelle `alkis.flurstueck`, eine Zeile je Version, Schlüssel ist der ALKIS-Obje
 ## Importer Bodenrichtwerte (BORIS)
 
 ```bash
-grundriss bodenrichtwerte --land BE|BB [--jahre 2025,2026] [--nur-download] [--rohdaten ORDNER]
+grundriss bodenrichtwerte --land BE|BB|HE|HH|MV|NI|NW|ST|TH [--jahre 2025,2026] [--nur-download] [--rohdaten ORDNER]
 ```
 
 | | Berlin | Brandenburg |
@@ -191,6 +195,18 @@ grundriss bodenrichtwerte --land BE|BB [--jahre 2025,2026] [--nur-download] [--r
 | Quelle | WFS je Jahrgang `https://gdi.berlin.de/services/wfs/brw<JAHR>` (GeoJSON) | WFS `https://isk.geobasis-bb.de/ows/boris_wfs`, nur GML; Attribute (`BR_Bodenrichtwert`) und Flächen (`BR_BodenrichtwertFlaeche`) getrennt |
 | Stichtage | 01.01.2002 bis 01.01.2026 (25) | 01.01.2010 bis 01.01.2026 (17; der Jahrgang 2021 hat Stichtag 31.12.2020) |
 | Lizenz | dl-de/zero-2.0 | dl-de/by-2.0, Quellenangabe Pflicht |
+
+| Weitere Länder | Quelle | Stichtage | Lizenz |
+|---|---|---|---|
+| Hessen, Niedersachsen | WFS im AdV-Modell | HE ab 2020 alle zwei Jahre, NI aktueller Stichtag | frei nach § 17 Abs. 4 BauGB-AV; dl-de/by-2.0 |
+| Hamburg | WFS mit allen Jahrgängen, je Zone ein Wert je Gebäudeart | ab 2022 jährlich | dl-de/by-2.0 |
+| Mecklenburg-Vorpommern | WFS, je Nutzungsart eine Ebene, ohne Zonennummern | aktueller Stichtag | CC BY 4.0 |
+| Nordrhein-Westfalen | ZIP mit Shapefile je Jahrgang (je 150 bis 220 MB) | ab 2011 jährlich | dl-de/zero-2.0 |
+| Sachsen-Anhalt | ZIP mit CSV je Stichtag | ab 2016 alle zwei Jahre | dl-de/by-2.0 |
+| Thüringen | WFS mit allen Stichtagen | ab 2008 alle zwei Jahre | CC BY 4.0 |
+
+Hamburg, Nordrhein-Westfalen, Sachsen-Anhalt und Thüringen laden ohne `--jahre` nur den neuesten Stichtag.
+Rheinland-Pfalz bietet offen nur die Zonen ohne Werte an, Sachsen nur einen Kartendienst.
 
 - Tabelle `boris.brw_zone`: eine Zeile je Zone und Stichtag, mit typisierten Spalten (BRW, Entwicklungszustand B/R/E/LF/SF, Nutzung im Klartext, GFZ, …) und allen Originalattributen in `attribute`. Spannen aus Brandenburg (z. B. Fläche 900–1500 m²) stehen als Mittelwert in den Spalten.
 - Historie wie bei den Flurstücken, abgeglichen je Stichtag: `gueltig_von` ist der Abruftag. Wird ein alter Jahrgang nachträglich korrigiert, entsteht eine neue Version.

@@ -29,9 +29,9 @@ def main(argv: list[str] | None = None) -> None:
     fs.add_argument("--erzwingen", action="store_true", help="Plausibilitätsprüfungen übergehen")
 
     bw = sub.add_parser("bodenrichtwerte", help="BORIS-Bodenrichtwerte (alle Stichtage) laden und abgleichen")
-    bw.add_argument("--land", required=True, choices=["BE", "BB", "HE", "NI"], help="Bundesland")
+    bw.add_argument("--land", required=True, choices=sorted(boris.SPALTEN), help="Bundesland")
     bw.add_argument("--rohdaten", type=Path, help="vorhandenen Rohdaten-Ordner verwenden statt herunterzuladen")
-    bw.add_argument("--jahre", help="BE/HE: nur diese Jahrgänge, z. B. 2022,2024")
+    bw.add_argument("--jahre", help="nur diese Jahrgänge, z. B. 2022,2024 (BE, HE, HH, NW, ST, TH)")
     bw.add_argument("--nur-download", action="store_true", help="nur herunterladen, nicht importieren")
     bw.add_argument("--erzwingen", action="store_true", help="Zonen ohne Geometrie überspringen statt abbrechen")
 
@@ -39,7 +39,7 @@ def main(argv: list[str] | None = None) -> None:
     ad.add_argument("--land", required=True, choices=["BE", "BB", *alkis_flurstuecke.VEREINFACHT], help="Bundesland")
 
     gb = sub.add_parser("gebaeude", help="3D-Gebäude LoD2 laden und mit der Historie abgleichen")
-    gb.add_argument("--land", required=True, choices=["BE", "BB", "HE", "HH", "NW", "NI", "MV", "SN", "RP", "ST"], help="Bundesland")
+    gb.add_argument("--land", required=True, choices=["BE", "BB", "HE", "HH", "NW", "NI", "MV", "SN", "RP", "ST", "TH"], help="Bundesland")
     gb.add_argument("--limit", type=int, help="nur die ersten N Kacheln (zum Testen)")
     gb.add_argument("--nur-download", action="store_true", help="nur herunterladen, nicht importieren")
     gb.add_argument("--erzwingen", action="store_true", help="Plausibilitätsprüfungen übergehen")

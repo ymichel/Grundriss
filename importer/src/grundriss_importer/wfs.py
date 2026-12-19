@@ -29,6 +29,7 @@ class WfsQuelle:
     seitengroesse: int = 10_000
     format: str = "json"    # "json" (GeoJSON) oder "gml" (Dienst ohne GeoJSON)
     json_typ: str = "application/json"  # manche Dienste (deegree) kennen nur application/geo+json
+    filter: str | None = None   # fes:Filter, z. B. nur ein Jahrgang
 
     @property
     def endung(self) -> str:
@@ -42,6 +43,7 @@ def _params(q: WfsQuelle, **extra: str | int) -> dict[str, str | int]:
         "REQUEST": "GetFeature",
         "TYPENAMES": q.typename,
         "SRSNAME": q.srs,
+        **({"FILTER": q.filter} if q.filter else {}),
         **extra,
     }
 

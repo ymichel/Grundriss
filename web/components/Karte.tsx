@@ -1,6 +1,7 @@
 "use client";
 
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from "maplibre-gl";
+import { luftbildKachel } from "@/lib/luftbild";
 import { useEffect, useRef, useState } from "react";
 import type { Geometry as GeoJSONGeometry } from "geojson";
 
@@ -108,6 +109,7 @@ export default function Karte() {
     startHash.current ??= window.location.hash || sessionStorage.getItem("karte-position") || "";
     const [z, lat, lng] = startHash.current.slice(1).split("/").map(Number);
     const ausHash = [z, lat, lng].every(Number.isFinite) && z > 0;
+    maplibregl.addProtocol("luftbild", luftbildKachel);
     const map = new maplibregl.Map({
       container: container.current,
       // ohne Position in der URL: ganz Deutschland
@@ -124,23 +126,9 @@ export default function Karte() {
             attribution: "Grundkarte © GeoBasis-DE / BKG (basemap.de, CC BY 4.0)",
           },
           luftbild: {
-            type: "raster", tileSize: 256, minzoom: 8, maxzoom: 21, bounds: [11.2, 51.3, 14.8, 53.6],
-            tiles: ["https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap"
-              + "&LAYERS=bebb_dop20c&STYLES=&FORMAT=image/jpeg&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX={bbox-epsg-3857}"],
-            attribution: "Luftbild DOP20 © GeoBasis-DE/LGB (dl-de/by-2.0)",
-          },
-          // Berlin über den eigenen Dienst der Senatsverwaltung, damit Berlin auch geht, wenn der LGB-Server ausfällt
-          luftbild_be: {
-            type: "raster", tileSize: 256, minzoom: 8, maxzoom: 21, bounds: [13.08, 52.33, 13.77, 52.68],
-            tiles: ["https://gdi.berlin.de/services/wms/dop_2025_fruehjahr?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap"
-              + "&LAYERS=dop_2025&STYLES=&FORMAT=image/jpeg&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX={bbox-epsg-3857}"],
-            attribution: "Luftbild DOP 2025 Berlin: Geoportal Berlin (dl-de/zero-2.0)",
-          },
-          luftbild_he: {
-            type: "raster", tileSize: 256, minzoom: 8, maxzoom: 21, bounds: [7.7, 49.39, 10.24, 51.66],
-            tiles: ["https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap"
-              + "&LAYERS=he_dop20_rgb&STYLES=&FORMAT=image/jpeg&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX={bbox-epsg-3857}"],
-            attribution: "Luftbild DOP20 Hessen: HVBG, frei nach § 18 HVGG",
+            type: "raster", tileSize: 256, minzoom: 8, maxzoom: 21, bounds: [5.8, 47.2, 15.1, 55.1],
+            tiles: ["luftbild://{z}/{x}/{y}"],
+            attribution: 'Luftbilder: Landesvermessungen, <a href="/daten#luftbilder">Quellen je Land</a>',
           },
           flurstuecke: {
             type: "vector", url: `${MARTIN}/flurstuecke`,
@@ -160,8 +148,6 @@ export default function Karte() {
           { id: "hintergrund", type: "background", paint: { "background-color": "#eef0f2" } },
           { id: "basemap", type: "raster", source: "basemap" },
           { id: "luftbild", type: "raster", source: "luftbild", minzoom: LUFTBILD_AB, layout: { visibility: "none" } },
-          { id: "luftbild_he", type: "raster", source: "luftbild_he", minzoom: LUFTBILD_AB, layout: { visibility: "none" } },
-          { id: "luftbild_be", type: "raster", source: "luftbild_be", minzoom: LUFTBILD_AB, layout: { visibility: "none" } },
           // Nicht geladene Bundesländer verblassen
           // ladbar: hell; offen ohne Pipeline: grau; kostenpflichtig: grau mit roter Schraffur
           { id: "laender-verblasst", type: "fill", source: "laender", filter: ["!", ["get", "geladen"]],
@@ -308,7 +294,7 @@ export default function Karte() {
     const stand: [string[], boolean][] = [
       [["brw-flaeche", "brw-linie"], brwSichtbar],
       [["abgleich"], abgleichSichtbar],
-      [["luftbild", "luftbild_he", "luftbild_be"], luftbildSichtbar],
+      [["luftbild"], luftbildSichtbar],
     ];
     try {
       for (const [ids, an] of stand)
