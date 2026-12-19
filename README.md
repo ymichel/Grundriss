@@ -136,10 +136,11 @@ Jeder Importlauf speichert seine Quellenangabe in `meta.import_lauf.quellenangab
 | Thüringen | TLBG | TLBG (WFS) | Bodenrichtwerte und Gebäude CC BY 4.0 |
 | Schleswig-Holstein | LVermGeo SH (WFS, Abruf je Gemeinde) | – | CC BY 4.0 |
 | Saarland | LVGL (WFS) | – | dl-de/by-2.0 |
+| Baden-Württemberg | LGL (Shape-Pakete je Gemarkung) | – | dl-de/by-2.0 |
 | Sachsen, Rheinland-Pfalz | jeweiliges Landesamt | – | je Land, siehe Quellenvermerk |
 
 Grundkarte: basemap.de (© GeoBasis-DE / BKG, CC BY 4.0). Luftbilder: live aus den Kartendiensten der Landesvermessungen, Quellen auf der Seite „Daten“. Landesgrenzen: BKG VG250 (dl-de/by-2.0).
-Bayern stellt Flurstücke und Bodenrichtwerte nur kostenpflichtig bereit und wird nicht unterstützt.
+Bayern stellt Flurstücke und Bodenrichtwerte nur kostenpflichtig bereit; für Bayern gibt es deshalb nur das Luftbild.
 Bebauungspläne kommen aus kommunalen Diensten; einige davon erlauben nur eine nicht kommerzielle Nutzung,
 Grundriss markiert solche Pläne im Steckbrief.
 Für die Stadt Bremen und Schleswig-Holstein liefern XPlanung-Dienste bei einem Teil der Pläne die GRZ je Baugebiet; sie erscheint dann von selbst im Steckbrief.
@@ -148,11 +149,13 @@ Im Saarland hat nur ein Teil der Gemeinden einen Dienst, ohne GRZ und ohne Datum
 ## Importer Adressen
 
 ```bash
-grundriss adressen --land BE|BB
+grundriss adressen --land BE|BB|BW|…
 ```
 
 - Berlin: WFS `adressen_berlin` des Geoportals (dl-de/zero-2.0), rund 403.000 Hausnummern mit Punkt.
 - Brandenburg: Es gibt keinen offenen Adressdienst mit Hausnummern. Die Adressen kommen deshalb aus der Lagebezeichnung der Gebäude (`GebauedeBauwerk.lagebeztxt`) in den ALKIS-Paketen, Punkt ist der Gebäudemittelpunkt (rund 773.000). Dazu kommen Lagebezeichnungen von Flurstücken ohne Gebäude (rund 51.000, in der Suche nachrangig).
+- Baden-Württemberg: amtliche Hauskoordinaten des LGL (dl-de/by-2.0), rund 3,4 Mio. Adressen.
+- Alle anderen Länder: aus den Lagebezeichnungen der Flurstücke.
 - Jeder Lauf ersetzt die Adressen eines Landes komplett, ohne Historie.
 - Suche: `adresse.suchen(begriff, anzahl)` mit Trigramm-Index, Schreibweisen wie „Str.“, „ß“ und Satzzeichen werden angeglichen.
 

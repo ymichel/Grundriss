@@ -299,6 +299,9 @@ export default function Karte() {
     try {
       for (const [ids, an] of stand)
         for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", an ? "visible" : "none");
+      // Der Schleier über nicht geladenen Ländern soll das Luftbild nicht verdecken
+      for (const id of ["laender-verblasst", "laender-kosten"])
+        if (map.getLayer(id)) map.setLayerZoomRange(id, 0, luftbildSichtbar ? LUFTBILD_AB : 24);
     } catch {
       /* Stil noch nicht geladen */
     }

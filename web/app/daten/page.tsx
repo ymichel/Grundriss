@@ -157,7 +157,6 @@ FROM meta.bestand b LEFT JOIN lauf l USING (quelle, land)`;
 
 // Status der Länder ohne Pipeline (Länder mit Pipeline ergeben sich aus lib/pipeline.ts)
 const STATUS: Record<string, { text: string; art: "ok" | "vorbereitet" | "offen" | "kosten" }> = {
-  BW: { text: "offen, eigener Importer nötig (NAS/Shape je Gemarkung)", art: "offen" },
   BY: { text: "kostenpflichtig: Flurstücke nur gegen Gebühr (offen ist nur die Parzellarkarte als Rasterbild ohne Nummern), Bodenrichtwerte kostenpflichtig", art: "kosten" },
 };
 // Hinweise je Land und Datenart, wenn nichts geladen ist

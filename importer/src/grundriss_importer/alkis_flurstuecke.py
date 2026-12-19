@@ -18,7 +18,7 @@ from pathlib import Path
 
 import psycopg
 
-from . import lgb_shape, sh_flurstuecke, wfs
+from . import bw_opendata, lgb_shape, sh_flurstuecke, wfs
 from .db import partition
 from .wfs import WfsQuelle
 
@@ -71,7 +71,11 @@ for _land, (_url, _srid, _) in VEREINFACHT.items():
                            srs=f"urn:ogc:def:crs:EPSG::{_srid}", seitengroesse=10_000, format="gml")
 
 # Koordinatensystem der Rohdaten, falls nicht ETRS89/UTM33 (wird beim Abgleich transformiert)
-QUELL_SRID = {land: srid for land, (_, srid, _) in VEREINFACHT.items()}
+QUELL_SRID = {"BW": 25832, **{land: srid for land, (_, srid, _) in VEREINFACHT.items()}}
+
+# Länder mit Shape-Paketen: Ordner und Stichtag nach dem Datenstand der Pakete, nicht nach dem Abruftag
+PAKETE = {"BB": lgb_shape, "BW": bw_opendata}
+LAENDER = ["BE", *PAKETE, *VEREINFACHT]
 
 # Je Land: SQL-Ausdruck für jede Zielspalte, bezogen auf s.properties (jsonb) der Staging-Tabelle
 SPALTEN = {
@@ -132,8 +136,9 @@ SPALTEN_VEREINFACHT = {
 
 QUELLENANGABE = {
     "BE": "Geoportal Berlin / ALKIS Berlin Flurstücke, dl-de/zero-2.0",
-    "BB": lgb_shape.QUELLENANGABE,
+    **{land: modul.QUELLENANGABE for land, modul in PAKETE.items()},
 }
+SPALTEN["BW"] = SPALTEN_VEREINFACHT  # dieselben Felder, ohne Schlüssel für Gemarkung und Flur
 
 for _land, (_, _, _vermerk) in VEREINFACHT.items():
     SPALTEN[_land] = SPALTEN_VEREINFACHT
@@ -181,7 +186,7 @@ def staging_laden(conn: psycopg.Connection, land: str, ordner: Path) -> int:
                     copy.write_row((p["idflurst"], json.dumps(p, ensure_ascii=False), None, wkb))
                     n += 1
             else:
-                for p, wkb in lgb_shape.flurstuecke_lesen(ordner):
+                for p, wkb in PAKETE[land].flurstuecke_lesen(ordner):
                     copy.write_row((p["idflurst"], json.dumps(p, ensure_ascii=False), None, wkb))
                     n += 1
     conn.commit()
@@ -374,13 +379,15 @@ def importieren(
         meta = sh_flurstuecke.herunterladen(ordner, limit) if land == "SH" else wfs.herunterladen(WFS[land], ordner, limit)
     elif land == "BB":
         ordner, meta = lgb_shape.herunterladen(basis, kreise)
+    elif land == "BW":
+        ordner, meta = bw_opendata.herunterladen(basis, limit)
     else:
         raise SystemExit(f"Für {land} gibt es keinen Flurstücks-Importer")
     if nur_download:
         return None
 
-    # WFS (Berlin, Hessen): Tag des Abrufs, die Dienste liefern keinen Datenstand. Brandenburg: Datenstand der Pakete.
-    stichtag = date.fromisoformat(meta["stand"] if land == "BB" else meta["abgerufen"][:10])
+    # WFS (Berlin, Hessen): Tag des Abrufs, die Dienste liefern keinen Datenstand. Brandenburg, Baden-Württemberg: Datenstand der Pakete.
+    stichtag = date.fromisoformat(meta["stand"] if land in PAKETE else meta["abgerufen"][:10])
     print(f"Lade {ordner} (Stichtag {stichtag})")
     staging_laden(conn, land, ordner)
     return abgleichen(conn, land, stichtag, meta, ordner, erzwingen)

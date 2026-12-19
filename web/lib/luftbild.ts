@@ -2,9 +2,13 @@
 // Die Karte fragt Kacheln über das Protokoll luftbild://z/x/y an; hier wird entschieden, welche Landesdienste eine Kachel
 // bekommen. An Landesgrenzen werden die Bilder zusammengesetzt (außerhalb ihres Landes liefern alle Dienste reines Weiß).
 
-type Dienst = { url: string; layer: string; weitere?: string; anbieter: string; quelle: string };
+type Dienst = { url: string; layer: string; weitere?: string; ueberServer?: boolean; anbieter: string; quelle: string };
 export const LUFTBILDER: Record<string, Dienst> = {
   BB: { url: "https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms", layer: "bebb_dop20c", anbieter: "LGB", quelle: "© GeoBasis-DE/LGB, dl-de/by-2.0" },
+  BW: { url: "https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C", layer: "IMAGES_DOP_20_RGB", anbieter: "LGL",
+        quelle: "Datenquelle: LGL, www.lgl-bw.de, dl-de/by-2-0" },
+  BY: { url: "https://geoservices.bayern.de/od/wms/dop/v1/dop20", layer: "by_dop20c", anbieter: "LDBV",
+        quelle: "Bayerische Vermessungsverwaltung – www.geodaten.bayern.de, CC BY 4.0" },
   // Berlin über den eigenen Dienst, damit Berlin auch geht, wenn der LGB-Server ausfällt
   BE: { url: "https://gdi.berlin.de/services/wms/dop_2025_fruehjahr", layer: "dop_2025", anbieter: "Geoportal Berlin", quelle: "DOP 2025, Geoportal Berlin, dl-de/zero-2.0" },
   HE: { url: "https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows", layer: "he_dop_rgb", anbieter: "HVBG", quelle: "HVBG, frei nach § 18 HVGG" },
@@ -17,7 +21,8 @@ export const LUFTBILDER: Record<string, Dienst> = {
   NI: { url: "https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms", layer: "ni_dop20", anbieter: "LGLN", quelle: "LGLN (2026), CC BY 4.0" },
   NW: { url: "https://www.wms.nrw.de/geobasis/wms_nw_dop", layer: "nw_dop_rgb", anbieter: "Geobasis NRW", quelle: "Geobasis NRW, dl-de/zero-2.0" },
   RP: { url: "https://geo4.service24.rlp.de/wms/rp_dop20.fcgi", layer: "rp_dop20", anbieter: "LVermGeo", quelle: "©GeoBasis-DE / LVermGeoRP (2026), dl-de/by-2.0, www.lvermgeo.rlp.de" },
-  SH: { url: "https://service.gdi-sh.de/WMS_SH_DOP20col_OpenGBD", layer: "sh_dop20_rgb", anbieter: "LVermGeo SH",
+  // Dieser Dienst erlaubt Browsern den Abruf nur von https-Seiten, deshalb über /api/luftbild
+  SH: { ueberServer: true, url: "https://service.gdi-sh.de/WMS_SH_DOP20col_OpenGBD", layer: "sh_dop20_rgb", anbieter: "LVermGeo SH",
         quelle: "© GeoBasis-DE/LVermGeo SH/CC BY 4.0" },
   SL: { url: "https://geoportal.saarland.de/freewms/dop2023", layer: "sl_dop20_rgb", anbieter: "LVGL",
         quelle: "DOP20 2023, © GeoBasis DE/LVGL-SL, dl-de/by-2.0" },
@@ -34,7 +39,10 @@ type Land = { kuerzel: string; umriss: Rechteck; ringe: Punkt[][] };
 const KACHEL = 256;
 const WELT = 20037508.342789244;
 
-function kachelUrl(d: Dienst, z: number, x: number, y: number): string {
+const abrufUrl = (land: string, z: number, x: number, y: number) =>
+  LUFTBILDER[land].ueberServer ? `/api/luftbild/${land}/${z}/${x}/${y}` : kachelUrl(LUFTBILDER[land], z, x, y);
+
+export function kachelUrl(d: Dienst, z: number, x: number, y: number): string {
   const s = (2 * WELT) / 2 ** z;
   const bbox = [-WELT + x * s, WELT - (y + 1) * s, -WELT + (x + 1) * s, WELT - y * s].join(",");
   return `${d.url}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=${d.layer}&STYLES=&FORMAT=image/jpeg&CRS=EPSG:3857`
@@ -103,13 +111,13 @@ export async function luftbildKachel({ url }: { url: string }, abbruch: AbortCon
   laender ??= laenderLaden().catch((e) => { laender = undefined; throw e; });
   const r = kachelRechteck(z, x, y);
   const treffer = (await laender).filter((l) => trifft(l, r)).map((l) => l.kuerzel);
-  const dienste = treffer.filter((k) => LUFTBILDER[k]).map((k) => LUFTBILDER[k]);
-  if (treffer.length === 1 && dienste.length === 1) return { data: await holen(kachelUrl(dienste[0], z, x, y), abbruch.signal) };
+  const dienste = treffer.filter((k) => LUFTBILDER[k]);
+  if (treffer.length === 1 && dienste.length === 1) return { data: await holen(abrufUrl(dienste[0], z, x, y), abbruch.signal) };
 
   const flaeche = new OffscreenCanvas(KACHEL, KACHEL);
   const stift = flaeche.getContext("2d", { willReadFrequently: true })!;
   const bilder = await Promise.allSettled(dienste.map(async (d) =>
-    createImageBitmap(new Blob([await holen(kachelUrl(d, z, x, y), abbruch.signal)]))));
+    createImageBitmap(new Blob([await holen(abrufUrl(d, z, x, y), abbruch.signal)]))));
   const gut = bilder.flatMap((b) => (b.status === "fulfilled" ? [b.value] : []));
   if (dienste.length && !gut.length) throw (bilder[0] as PromiseRejectedResult).reason;
   const ziel = stift.createImageData(KACHEL, KACHEL);

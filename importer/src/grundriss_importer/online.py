@@ -18,7 +18,7 @@ from pathlib import Path
 import httpx
 import psycopg
 
-from . import alkis_flurstuecke, boris, bplan, bplan_sl, lgb_shape, lod2, wfs, xplan
+from . import alkis_flurstuecke, boris, bplan, bplan_sl, bw_opendata, lgb_shape, lod2, wfs, xplan
 from .wfs import USER_AGENT, WfsQuelle
 
 
@@ -67,6 +67,9 @@ def flurstuecke(client: httpx.Client, land: str, lauf: dict) -> Befund:
         pakete = lgb_shape.pakete(client)
         return _datum(max(p["stand"] for p in pakete.values()), str(lauf["stichtag"]),
                       "Änderungsdatum der Kreispakete beim LGB")
+    if land == "BW":
+        pakete = bw_opendata.paketliste(client, "Gemarkungen", bw_opendata.FLURSTUECKE)
+        return _datum(max(p["stand"] for p in pakete.values()), str(lauf["stichtag"]), "Änderungsdatum der Pakete beim LGL")
     if land == "SH":
         return Befund("unbekannt", None, None, "der Dienst nennt keine Gesamtzahl; nur durch neues Laden prüfbar")
     q = alkis_flurstuecke.WFS[land]

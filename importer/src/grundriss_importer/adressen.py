@@ -3,6 +3,7 @@
 Berlin:      WFS https://gdi.berlin.de/services/wfs/adressen_berlin (amtliche Adressen), dl-de/zero-2.0
 Brandenburg: Lagebezeichnungen der Gebäude (GebauedeBauwerk) und Flurstücke aus den
              AdV-ALKIS-Shape-Paketen des LGB, die der Flurstücks-Import schon geladen hat.
+Baden-Württemberg: amtliche Hauskoordinaten des LGL (hk_bw.zip), dl-de/by-2.0
 Hessen:      Lagebezeichnungen der Flurstücke (schon in alkis.flurstueck). Die amtlichen
              Hauskoordinaten gibt es nur als Suchdienst (höchstens 10.000 Treffer, kein Paging).
 """
@@ -16,7 +17,7 @@ from pathlib import Path
 import psycopg
 import pyogrio
 
-from . import lgb_shape, wfs
+from . import bw_opendata, lgb_shape, wfs
 from .db import partition
 from .wfs import WfsQuelle
 
@@ -29,6 +30,7 @@ BE_WFS = WfsQuelle(
 QUELLENANGABE = {
     "BE": "Geoportal Berlin / Adressen Berlin, dl-de/zero-2.0",
     "BB": lgb_shape.QUELLENANGABE,
+    "BW": bw_opendata.QUELLENANGABE,
 }
 
 # "Bad Doberaner Straße 32a" -> Straße + Hausnummer; die Nummer ist der letzte Teil, der mit einer Ziffer beginnt
@@ -93,10 +95,47 @@ def nur_aus_flurstuecken(conn: psycopg.Connection, land: str) -> dict:
     return {"import_lauf": lauf, "anzahl": anzahl}
 
 
+def hauskoordinaten_bw(conn: psycopg.Connection, ordner: Path) -> dict:
+    meta = json.loads((ordner / "meta.json").read_text(encoding="utf-8"))
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute("CREATE TEMP TABLE hk (strasse text, hausnummer text, gemeinde text, ost float8, nord float8) ON COMMIT DROP")
+        with cur.copy("COPY hk FROM STDIN") as cp:
+            for zeile in bw_opendata.adressen_lesen(ordner):
+                cp.write_row(zeile)
+        cur.execute("SELECT count(*) FROM hk")
+        anzahl_roh = cur.fetchone()[0]
+        if anzahl_roh < 1_000_000:
+            raise RuntimeError(f"Hauskoordinaten BW: nur {anzahl_roh} Adressen, Abruf unvollständig?")
+        cur.execute(
+            """INSERT INTO meta.import_lauf (quelle, land, stichtag, quelle_url, rohdaten, anzahl_quelle, quellenangabe)
+               VALUES (%s, 'BW', %s, %s, %s, %s, %s) RETURNING id""",
+            (QUELLE, date.fromisoformat(meta["stand"]), meta["url"], str(ordner), anzahl_roh, QUELLENANGABE["BW"]))
+        lauf = cur.fetchone()[0]
+        cur.execute("DELETE FROM adresse.adresse WHERE land = 'BW'")
+        cur.execute(
+            """INSERT INTO adresse.adresse (land, strasse, hausnummer, ort, gemeinde, quelle, suchtext, geom, import_lauf)
+               SELECT 'BW', strasse, hausnummer, gemeinde, gemeinde, 'hauskoordinaten',
+                      adresse.normalisieren(concat_ws(' ', strasse, hausnummer, gemeinde)),
+                      ST_Transform(ST_SetSRID(ST_MakePoint(ost, nord), 25832), 25833), %s
+               FROM hk""", (lauf,))
+        anzahl = cur.rowcount
+        cur.execute("UPDATE meta.import_lauf SET beendet = clock_timestamp(), status = 'ok', anzahl_neu = %s WHERE id = %s",
+                    (anzahl, lauf))
+    conn.autocommit = True
+    conn.execute(f"VACUUM (ANALYZE) {partition('adresse.adresse', 'BW')}")
+    conn.autocommit = False
+    return {"import_lauf": lauf, "anzahl": anzahl}
+
+
 def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum: date,
                 nur_download: bool = False, nur_import: bool = False) -> dict | None:
+    if land == "BW":
+        basis = data_dir / "raw" / "BW" / QUELLE
+        if not nur_import:
+            bw_opendata.adressen_herunterladen(basis)
+        return None if nur_download else hauskoordinaten_bw(conn, lgb_shape.neuester_ordner(basis))
     if nur_download:
-        # nur Berlin hat eine eigene Quelle, sonst stammen die Adressen aus den Flurstücken
+        # außer BW hat nur Berlin eine eigene Quelle, überall sonst stammen die Adressen aus den Flurstücken
         if land == "BE":
             wfs.herunterladen(BE_WFS, data_dir / "raw" / "BE" / QUELLE / abrufdatum.isoformat())
         return None

@@ -34,6 +34,7 @@ from pathlib import Path
 import httpx
 import psycopg
 
+from . import bw_opendata
 from .db import partition
 from .wfs import USER_AGENT, WfsQuelle, anzahl_treffer
 
@@ -50,6 +51,8 @@ HB_PAKETE = ("LOD2_CITYGML_HB.zip", "LOD2_CITYGML_BHV.zip")
 # Schleswig-Holstein: GeoJSON-Liste „Massendownload“ des LVermGeo, rund 13.800 GML-Kacheln 1 × 1 km (CityGML 1.0, UTM32),
 # CC BY 4.0. Gespeichert gzip-komprimiert wie NW.
 SH_LISTE = "https://geodaten.schleswig-holstein.de/gaialight-sh/_apps/dladownload/single.php?file=LOD2_SH_Massendownload.geojson&id=4"
+# Baden-Württemberg: rund 9.400 ZIPs je Kachel 2 × 2 km (UTM32, zusammen etwa 18 GB) im Open GeoData Portal
+BW_LOD2 = re.compile(r'"(/data/lod2/(LoD2_32_\d+_\d+_2_bw)\.zip)"')
 # Saarland: INSPIRE-WFS mit allen Gebäuden (bu-core3d wie Sachsen-Anhalt, ohne Dachform), dl-de/by-2.0. Geladen wird
 # seitenweise, jede Seite gilt als Kachel. Der Dienst braucht rund 50 ms je Gebäude, größere Seiten sind nicht schneller.
 # Nur in EPSG:5555 (UTM32 mit Höhe) kommen Rechtswert, Hochwert und Höhe in Metern.
@@ -84,8 +87,9 @@ MV_ATOM = "https://www.geodaten-mv.de/dienste/gebaeude_atom?type=dataset&id=8397
 # Stand und Größe kommen deshalb aus den Kopfzeilen der Dateien selbst.
 TH_UEBERSICHT = "https://opengeodata.thueringen.de/gaialight-th/_apps/dladownload/_ajax/overview.php"
 TH_BASIS = "https://opengeodata.thueringen.de/3dgebaeude/LoD2/"
-SRID = {"HB": 25832, "SH": 25832, "SL": 25832, "TH": 25832, "BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832, "NI": 25832, "MV": 25833, "SN": 25833, "RP": 25832, "ST": 25832}
+SRID = {"HB": 25832, "BW": 25832, "SH": 25832, "SL": 25832, "TH": 25832, "BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832, "NI": 25832, "MV": 25833, "SN": 25833, "RP": 25832, "ST": 25832}
 QUELLENANGABE = {
+    "BW": "Datenquelle: LGL, www.lgl-bw.de, dl-de/by-2-0, 3D-Gebäudemodell LoD2",
     "SH": "© GeoBasis-DE/LVermGeo SH/CC BY 4.0, 3D-Gebäudemodell LoD2",
     "SL": f"© GeoBasis DE/LVGL-SL ({date.today().year}), dl-de/by-2-0, www.lvgl.saarland.de, 3D-Gebäudemodell LoD2 (INSPIRE, ohne Gebäudefunktion und Dachform: GRZ zählt alle Gebäude als Hauptanlagen)",
     "TH": "© GDI-Th, Landesamt für Bodenmanagement und Geoinformation Thüringen, 3D-Gebäudemodell LoD2, CC BY 4.0",
@@ -164,6 +168,8 @@ def kachelliste(client: httpx.Client, land: str) -> dict[str, dict]:
         return _hh_paket(client)
     if land == "HB":
         return _hb_pakete(client)
+    if land == "BW":
+        return {k + ".zip": {**p, "groesse": None} for k, p in bw_opendata.paketliste(client, "2x2Gitter", BW_LOD2).items()}
     if land == "SH":
         r = client.get(SH_LISTE)
         r.raise_for_status()
@@ -409,7 +415,7 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
             return name
 
         # viele kleine Kacheln (NW, NI): mehr parallele Abrufe, sonst bremst die Latenz je Datei
-        with ThreadPoolExecutor(max_workers=2 if land == "HE" else 16 if land in ("NW", "NI", "RP") else 8 if land == "SH" else 4 if land == "SL" else 6) as pool:
+        with ThreadPoolExecutor(max_workers=2 if land == "HE" else 16 if land in ("NW", "NI", "RP") else 8 if land == "SH" else bw_opendata.GLEICHZEITIG if land == "BW" else 4 if land == "SL" else 6) as pool:
             try:
                 for i, name in enumerate(pool.map(eine, zu_laden), 1):
                     index[name] = auswahl[name]
@@ -423,7 +429,7 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
                 raise
     _index_schreiben(index_datei, index)
     meta = {
-        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HB": HB_BASIS, "HH": HH_CKAN, "NW": NW_BASIS, "NI": NI_BUCKET, "MV": MV_ATOM, "SN": SN_DAV, "RP": RP_META4, "SH": SH_LISTE, "SL": SL_WFS, "ST": ST_BASIS, "TH": TH_BASIS}[land],
+        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HB": HB_BASIS, "HH": HH_CKAN, "NW": NW_BASIS, "NI": NI_BUCKET, "MV": MV_ATOM, "SN": SN_DAV, "RP": RP_META4, "BW": bw_opendata.BASIS_URL + "/data/lod2/", "SH": SH_LISTE, "SL": SL_WFS, "ST": ST_BASIS, "TH": TH_BASIS}[land],
         "kacheln": sorted(auswahl),
         "stand": max(k["stand"] for k in auswahl.values()),
         "vollstaendig": not limit,

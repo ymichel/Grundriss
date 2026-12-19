@@ -21,7 +21,7 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("migrate", help="Datenbankschema anlegen bzw. aktualisieren")
 
     fs = sub.add_parser("flurstuecke", help="ALKIS-Flurstücke laden und mit der Historie abgleichen")
-    fs.add_argument("--land", required=True, choices=["BE", "BB", *alkis_flurstuecke.VEREINFACHT], help="Bundesland")
+    fs.add_argument("--land", required=True, choices=alkis_flurstuecke.LAENDER, help="Bundesland")
     fs.add_argument("--rohdaten", type=Path, help="vorhandenen Rohdaten-Ordner verwenden statt herunterzuladen")
     fs.add_argument("--limit", type=int, help="BE: nur die ersten N Objekte laden (zum Testen)")
     fs.add_argument("--kreise", help="BB: nur diese Landkreise, z. B. ff,brb (zum Testen)")
@@ -36,10 +36,10 @@ def main(argv: list[str] | None = None) -> None:
     bw.add_argument("--erzwingen", action="store_true", help="Zonen ohne Geometrie überspringen statt abbrechen")
 
     ad = sub.add_parser("adressen", help="Adressen für die Suche laden (ersetzt die Adressen des Landes)")
-    ad.add_argument("--land", required=True, choices=["BE", "BB", *alkis_flurstuecke.VEREINFACHT], help="Bundesland")
+    ad.add_argument("--land", required=True, choices=alkis_flurstuecke.LAENDER, help="Bundesland")
 
     gb = sub.add_parser("gebaeude", help="3D-Gebäude LoD2 laden und mit der Historie abgleichen")
-    gb.add_argument("--land", required=True, choices=["BE", "BB", "HB", "HE", "HH", "NW", "NI", "MV", "SN", "RP", "SH", "SL", "ST", "TH"], help="Bundesland")
+    gb.add_argument("--land", required=True, choices=["BE", "BB", "BW", "HB", "HE", "HH", "NW", "NI", "MV", "SN", "RP", "SH", "SL", "ST", "TH"], help="Bundesland")
     gb.add_argument("--limit", type=int, help="nur die ersten N Kacheln (zum Testen)")
     gb.add_argument("--nur-download", action="store_true", help="nur herunterladen, nicht importieren")
     gb.add_argument("--erzwingen", action="store_true", help="Plausibilitätsprüfungen übergehen")
