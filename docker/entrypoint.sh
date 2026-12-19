@@ -115,7 +115,9 @@ starten() {
   chown "$(besitzer)" "$CONFIG/.version" 2>/dev/null || true
 
   # Kachelserver, bei einem Absturz neu starten
-  ( while true; do
+  # (Kacheln sind kleine Abfragen: parallele Arbeiter kosten dort mehr Zeit, als sie sparen)
+  ( export DATABASE_URL="$DATABASE_URL?options=-c%20max_parallel_workers_per_gather%3D0"
+    while true; do
       martin --config /etc/grundriss/martin.yaml --listen-addresses "${MARTIN_LISTEN:-127.0.0.1:3100}" || true
       log "Martin beendet, Neustart in 5 s"; sleep 5
     done ) &

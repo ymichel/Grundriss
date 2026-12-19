@@ -33,6 +33,7 @@ from pathlib import Path
 import httpx
 import psycopg
 
+from .db import partition
 from .wfs import USER_AGENT
 
 QUELLE = "lod2"
@@ -619,7 +620,7 @@ def abgleichen(conn: psycopg.Connection, land: str, stichtag: date, meta: dict, 
                erzwingen: bool = False) -> Ergebnis:
     # Aktuelle Statistik, sonst wählt der Planer nach Löschungen eine Schleife über die ganze Tabelle
     conn.autocommit = True
-    conn.execute("ANALYZE gebaeude.gebaeude")
+    conn.execute(f"ANALYZE {partition('gebaeude.gebaeude', land)}")
     conn.autocommit = False
     with conn.transaction(), conn.cursor() as cur:
         cur.execute(
@@ -708,7 +709,7 @@ def abgleichen(conn: psycopg.Connection, land: str, stichtag: date, meta: dict, 
         cur.execute("TRUNCATE staging.lod2")
     conn.commit()
     conn.autocommit = True
-    conn.execute("ANALYZE gebaeude.gebaeude")
+    conn.execute(f"ANALYZE {partition('gebaeude.gebaeude', land)}")
     conn.autocommit = False
     return Ergebnis(lauf, len(meta["kacheln"]), anzahl, eingefuegt - geaendert, geaendert, entfallen,
                     anzahl - eingefuegt, ohne_grundriss)

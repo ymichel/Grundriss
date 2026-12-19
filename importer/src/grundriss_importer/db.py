@@ -11,6 +11,17 @@ def connect(dsn: str) -> psycopg.Connection:
     return psycopg.connect(dsn, autocommit=False)
 
 
+# Nach Bundesland partitionierte Tabellen (Migrationen 019 bis 021)
+PARTITIONIERT = ("alkis.flurstueck", "gebaeude.gebaeude", "adresse.adresse")
+
+
+def partition(tabelle: str, land: str) -> str:
+    """Name der Partition eines Landes, z. B. alkis.flurstueck_be."""
+    if tabelle not in PARTITIONIERT or not (len(land) == 2 and land.isascii() and land.isalpha() and land.isupper()):
+        raise ValueError(f"keine Partition: {tabelle!r}, {land!r}")
+    return f"{tabelle}_{land.lower()}"
+
+
 def migrate(conn: psycopg.Connection) -> list[str]:
     """Wendet alle noch nicht angewendeten Migrationen an. Gibt deren Namen zurück."""
     with conn.cursor() as cur:

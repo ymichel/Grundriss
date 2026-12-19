@@ -17,6 +17,7 @@ import psycopg
 import pyogrio
 
 from . import lgb_shape, wfs
+from .db import partition
 from .wfs import WfsQuelle
 
 QUELLE = "adressen"
@@ -87,7 +88,7 @@ def nur_aus_flurstuecken(conn: psycopg.Connection, land: str) -> dict:
         cur.execute("UPDATE meta.import_lauf SET beendet = clock_timestamp(), status = 'ok', anzahl_neu = %s, "
                     "bemerkung = 'aus Lagebezeichnungen der Flurstücke' WHERE id = %s", (anzahl, lauf))
     conn.autocommit = True
-    conn.execute("ANALYZE adresse.adresse")
+    conn.execute(f"VACUUM (ANALYZE) {partition('adresse.adresse', land)}")
     conn.autocommit = False
     return {"import_lauf": lauf, "anzahl": anzahl}
 
@@ -193,6 +194,6 @@ def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum:
         )
         cur.execute("DROP TABLE staging.adresse")
     conn.autocommit = True
-    conn.execute("ANALYZE adresse.adresse")
+    conn.execute(f"VACUUM (ANALYZE) {partition('adresse.adresse', land)}")
     conn.autocommit = False
     return {"import_lauf": lauf, "anzahl": anzahl}

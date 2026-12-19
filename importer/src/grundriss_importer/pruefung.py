@@ -7,6 +7,8 @@ from pathlib import Path
 
 import psycopg
 
+from .db import PARTITIONIERT, partition
+
 ABFRAGEN = [
     ("Flurstücke", """
         SELECT count(*), count(DISTINCT kennzeichen), round(sum(amtliche_flaeche) / 1e6, 1),
@@ -67,10 +69,22 @@ def entfernen(conn: psycopg.Connection, land: str, art: str | None = None, test:
     arten = [art] if art else list(ARTEN)
     vermerk = ("Testlauf, " if test else "") + "Daten am "
     teile, betroffen = [], []
+    # Partitionen zuletzt: TRUNCATE sperrt sie bis zum Ende der Transaktion
+    arten.sort(key=lambda a: ARTEN[a][0] in PARTITIONIERT)
     with conn.transaction():
+        # vorab zählen, damit die Sperre kurz bleibt
+        anzahl = {a: conn.execute(f"SELECT count(*) FROM {partition(ARTEN[a][0], land)}").fetchone()[0]
+                  for a in arten if ARTEN[a][0] in PARTITIONIERT}
         for a in arten:
             tabelle, quelle = ARTEN[a]
-            n = conn.execute(f"DELETE FROM {tabelle} WHERE land = %s", (land,)).rowcount
+            if a in anzahl:
+                n = anzahl[a]
+                if a == "flurstuecke":
+                    conn.execute("DELETE FROM bplan.grz_abgleich WHERE land = %s", (land,))
+                if n:
+                    conn.execute(f"TRUNCATE {partition(tabelle, land)}")
+            else:
+                n = conn.execute(f"DELETE FROM {tabelle} WHERE land = %s", (land,)).rowcount
             conn.execute("UPDATE meta.import_lauf SET bemerkung = concat_ws('; ', bemerkung, %s || current_date || ' entfernt') "
                          "WHERE land = %s AND quelle = %s AND coalesce(bemerkung, '') NOT LIKE '%%entfernt%%'",
                          (vermerk, land, quelle))
@@ -99,8 +113,10 @@ def platz_freigeben(conn: psycopg.Connection, data_dir: Path, arten: list[str]) 
     """Gibt den Platz gelöschter Zeilen an das Betriebssystem zurück (VACUUM FULL).
 
     Ein DELETE allein macht den Platz nur innerhalb der Datenbank wieder nutzbar. VACUUM FULL schreibt jede
-    Tabelle neu; sie ist so lange gesperrt, und es braucht vorübergehend Platz für die Kopie.
+    Tabelle neu; sie ist so lange gesperrt, und es braucht vorübergehend Platz für die Kopie. Nötig ist das nur
+    bei den kleinen Tabellen: geleerte Partitionen geben ihren Platz sofort frei.
     """
+    arten = [a for a in arten if ARTEN[a][0] not in PARTITIONIERT]
     conn.commit()
     conn.autocommit = True
     vorher = conn.execute("SELECT pg_database_size(current_database())").fetchone()[0]

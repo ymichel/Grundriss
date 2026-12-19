@@ -251,7 +251,7 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
       {!vonHier && <p className="klein hinweis-lauf">Laden, Aktualisieren und Entfernen sind von diesem Gerät aus gesperrt (Einstellung GRUNDRISS_AKTIONEN in config/grundriss.env).</p>}
       {importAktiv && <p className="klein hinweis-lauf">
         {wirdEntfernt.length > 0
-          ? `${wirdEntfernt.join(", ")} wird entfernt. Weitere Aktionen sind gesperrt, bis das fertig ist. Beim Freigeben des Plattenplatzes können Karte und Steckbrief vorübergehend hängen.`
+          ? `${wirdEntfernt.join(", ")} wird entfernt. Weitere Aktionen sind gesperrt, bis das fertig ist.`
           : "Ein Import läuft. Weitere Aktionen sind gesperrt, bis er fertig ist."}
       </p>}
       <nav className="tabs">

@@ -70,6 +70,12 @@ Beim Start einer neuen Version sichert Grundriss zuerst `config/` nach `config/b
 Datenbank-Migrationen automatisch an. Ob es eine neuere Version gibt, zeigt die Kopfzeile oben rechts und die Seite
 `/daten` an (Abfrage bei GitHub alle 6 Stunden, abschaltbar mit `GRUNDRISS_UPDATE_PRUEFEN=aus`). Eine bestimmte Version hältst du mit `GRUNDRISS_VERSION=0.1.0` in der `.env` fest.
 
+**Einmaliger Umbau nach Version 0.1.2:** Flurstücke, Gebäude und Adressen werden beim ersten Start nach Bundesland
+aufgeteilt und dafür einmal umkopiert. Das braucht vorübergehend etwa so viel freien Platz wie die größte dieser
+Tabellen samt Indizes und dauert je nach Datenmenge Minuten bis über eine Stunde; so lange ist die Seite nicht
+erreichbar. Vorher eine Sicherung von `data/` anlegen und den Container während des Umbaus nicht stoppen. Wird er
+doch unterbrochen, bleiben die Daten unverändert, und der Umbau beginnt beim nächsten Start neu.
+
 ### Befehle im Container
 
 ```bash
@@ -215,7 +221,7 @@ Die Knöpfe stehen im Landesfeld und gelten immer für alle Datenarten, die es f
 
 - **Laden** gibt es bei Ländern ohne Daten, für die eine Pipeline existiert.
 - **Aktualisieren** speichert Änderungen als neue Version, die Historie bleibt. Fehlende Datenarten werden mitgeladen. Scheitert eine Datenart, laufen die übrigen weiter (nur die Adressen brauchen die Flurstücke).
-- **Entfernen** löscht alle Daten des Landes samt Historie und Rohdateien und gibt den Plattenplatz frei (`VACUUM FULL`; die Tabellen sind so lange gesperrt). Eingetragene GRZ-Werte (`bplan.festsetzung`) bleiben.
+- **Entfernen** löscht alle Daten des Landes samt Historie und Rohdateien und gibt den Plattenplatz frei (Flurstücke, Gebäude und Adressen sind je Land partitioniert und werden nur geleert; die kleinen Tabellen schreibt `VACUUM FULL` neu). Eingetragene GRZ-Werte (`bplan.festsetzung`) bleiben.
 - Unter „Mehr“ steht **Zurücksetzen (Historie wird gelöscht)**: entfernen und neu laden, nur nach Importfehlern oder Strukturänderungen nötig.
 - Jede Aktion fragt vorher nach.
 - Solange ein Import läuft (auch ein von Hand gestarteter), sind alle Knöpfe gesperrt und die Seite zeigt den Fortschritt in Prozent.

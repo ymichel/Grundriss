@@ -13,7 +13,7 @@ import psycopg
 import pytest
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-from grundriss_importer import alkis_flurstuecke
+from grundriss_importer import alkis_flurstuecke, pruefung
 from grundriss_importer.config import load_settings
 from grundriss_importer.db import migrate
 
@@ -155,3 +155,19 @@ def test_brandenburg_mapping(conn):
     assert row == ("40", "40", None, date(2024, 6, 4), "Oderpromenade", "Weg;2693|Platz;2", 2695, "MULTIPOLYGON")
     assert conn.execute("SELECT quellenangabe FROM meta.import_lauf WHERE id = %s",
                         (e.import_lauf,)).fetchone()[0].startswith("GeoBasis-DE/LGB")
+
+
+def test_entfernen_leert_nur_das_land(conn):
+    # läuft zuletzt: entfernt Berlin, ein Flurstück in Hamburg bleibt
+    with conn.transaction():
+        conn.execute("""INSERT INTO alkis.flurstueck (land, objekt_id, kennzeichen, geom, hash, gueltig_von, import_lauf_von)
+                        SELECT 'HH', 'hh1', 'x', geom, hash, gueltig_von, import_lauf_von
+                        FROM alkis.flurstueck WHERE land = 'BE' LIMIT 1""")
+        conn.execute("""INSERT INTO bplan.grz_abgleich (fs_version, land, plan_id, grz_zulaessig, geom)
+                        SELECT version_id, land, 'p', 0.4, geom FROM alkis.flurstueck WHERE land IN ('BE', 'HH')""")
+    vorher = conn.execute("SELECT count(*) FROM alkis.flurstueck WHERE land = 'BE'").fetchone()[0]
+    meldung, betroffen = pruefung.entfernen(conn, "BE", test=False)
+    assert vorher > 0 and f"{vorher} flurstuecke" in meldung
+    assert "flurstuecke" in betroffen
+    assert conn.execute("SELECT count(*) FILTER (WHERE land = 'BE'), count(*) FILTER (WHERE land = 'HH') FROM alkis.flurstueck").fetchone() == (0, 1)
+    assert conn.execute("SELECT DISTINCT land FROM bplan.grz_abgleich").fetchall() == [("HH",)]

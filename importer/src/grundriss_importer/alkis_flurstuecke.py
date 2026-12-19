@@ -19,6 +19,7 @@ from pathlib import Path
 import psycopg
 
 from . import lgb_shape, wfs
+from .db import partition
 from .wfs import WfsQuelle
 
 QUELLE = "alkis_flurstuecke"
@@ -323,7 +324,7 @@ def abgleichen(
         cur.execute("TRUNCATE staging.alkis_flurstueck")
     conn.commit()
     conn.autocommit = True
-    conn.execute("ANALYZE alkis.flurstueck")
+    conn.execute(f"ANALYZE {partition('alkis.flurstueck', land)}")
     conn.autocommit = False
 
     return Ergebnis(lauf, anzahl_neu_gesamt, neu, geaendert, entfallen, unveraendert, ungueltig)
