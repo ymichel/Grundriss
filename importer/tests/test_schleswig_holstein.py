@@ -14,3 +14,10 @@ def test_vollstaendige_antwort():
 def test_unvollstaendige_antwort(gml):
     with pytest.raises(RuntimeError):
         sh_flurstuecke.anzahl_pruefen(gml)
+
+
+def test_leere_gemeinde():
+    leer = KOPF.replace(b'numberReturned="2"', b'numberReturned="0"')
+    assert sh_flurstuecke.anzahl_pruefen(leer.rstrip()[:-1] + b' schemaLocation="x"/>\n') == 0
+    with pytest.raises(RuntimeError):
+        sh_flurstuecke.anzahl_pruefen(leer)

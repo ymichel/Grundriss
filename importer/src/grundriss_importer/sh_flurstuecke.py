@@ -35,7 +35,9 @@ def anzahl_pruefen(gml: bytes) -> int:
     """Zahl der Flurstücke; Fehler, wenn die Antwort unvollständig ist."""
     gemeldet = re.search(rb'numberReturned="(\d+)"', gml[:5000])
     ist = len(re.findall(rb"<wfs:member[\s>]", gml))
-    if not gemeldet or int(gemeldet.group(1)) != ist or not gml.rstrip().endswith(b"FeatureCollection>"):
+    # Gemeindefreie Gebiete können leer sein: dann schließt sich das Wurzelelement selbst
+    vollstaendig = gml.rstrip().endswith(b"FeatureCollection>" if ist else (b"FeatureCollection>", b"/>"))
+    if not gemeldet or int(gemeldet.group(1)) != ist or not vollstaendig:
         raise RuntimeError(f"unvollständige Antwort: {ist} Flurstücke, gemeldet {gemeldet and gemeldet.group(1).decode()}, {gml[:200]!r}")
     return ist
 
@@ -76,6 +78,8 @@ def herunterladen(ordner: Path, limit: int | None = None) -> dict:
                     summe += n
                     if i % 50 == 0 or i == len(auswahl):
                         print(f"  {i}/{len(auswahl)} Gemeinden, {summe} Flurstücke", flush=True)
+                    if n == 0:
+                        print(f"  {auswahl[i - 1]}: keine Flurstücke im Dienst", flush=True)
             except BaseException:
                 pool.shutdown(wait=False, cancel_futures=True)
                 raise
