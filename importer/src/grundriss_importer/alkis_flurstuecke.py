@@ -340,8 +340,11 @@ def importieren(
     kreise: list[str] | None = None,
     nur_download: bool = False,
     erzwingen: bool = False,
+    nur_import: bool = False,
 ) -> Ergebnis | None:
     basis = data_dir / "raw" / land / QUELLE
+    if nur_import:
+        rohdaten = rohdaten_ordner(data_dir, land, abrufdatum, limit) if land in WFS else lgb_shape.neuester_ordner(basis)
     if rohdaten:
         ordner = rohdaten
         meta = json.loads((ordner / "meta.json").read_text(encoding="utf-8"))

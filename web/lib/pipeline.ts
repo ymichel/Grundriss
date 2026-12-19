@@ -1,5 +1,5 @@
 import { execSync, spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { datenOrdner } from "./db";
 
@@ -25,11 +25,11 @@ export function pipelines(land: string): Art[] {
   return arten;
 }
 
-// Läuft gerade irgendein Importer? (auch von Hand im Terminal gestartete; die Online-Prüfung zählt nicht)
+// Läuft gerade ein Importer? (Schritte der Warteschlange und von Hand gestartete; Online-Prüfung und Arbeiter zählen nicht)
 // `ps -eo args` funktioniert auf macOS und Linux gleich
 export function laeuft(): boolean {
   try {
-    return execSync("ps -eo args | grep '[b]in/grundriss ' | grep -v online-pruefen || true", { encoding: "utf8" }).trim().length > 0;
+    return execSync("ps -eo args | grep -E '[b]in/grundriss |[g]rundriss_importer.cli ' | grep -v -E 'online-pruefen|arbeiter' || true", { encoding: "utf8" }).trim().length > 0;
   } catch {
     return false;
   }
@@ -48,16 +48,16 @@ export function onlinePruefungLaeuft(): boolean {
 const IMPORTER = process.env.GRUNDRISS_IMPORTER ?? "uv run --project importer grundriss";
 const umgebung = () => ({
   ...process.env,
-  PATH: `${process.env.HOME}/.local/bin:${process.env.PATH}`,
+  PATH: `${process.env.HOME}/.local/bin:/opt/homebrew/bin:${process.env.PATH}`,
   UV_PROJECT_ENVIRONMENT: process.env.UV_PROJECT_ENVIRONMENT ?? path.join(datenOrdner, "venv"),
   PYTHONUNBUFFERED: "1",
 });
 
-export function onlinePruefen(): void {
-  if (onlinePruefungLaeuft()) return;
+// Startet einen Importer-Befehl losgelöst vom Webserver, Ausgabe in logs/<log>
+export function importerStarten(befehl: string, log: string, anhaengen = false): void {
   const logs = path.join(datenOrdner, "logs");
   mkdirSync(logs, { recursive: true });
-  const kind = spawn("sh", ["-c", `${IMPORTER} online-pruefen > '${path.join(logs, "online_pruefen.log")}' 2>&1`], {
+  const kind = spawn("sh", ["-c", `exec ${IMPORTER} ${befehl} ${anhaengen ? ">>" : ">"} '${path.join(logs, log)}' 2>&1`], {
     cwd: path.join(process.cwd(), ".."),
     detached: true,
     stdio: "ignore",
@@ -66,41 +66,6 @@ export function onlinePruefen(): void {
   kind.unref();
 }
 
-// Startet eine Aktion immer für das ganze Land, losgelöst vom Webserver.
-// Jeder Schritt schreibt in logs/<land>_<art>.log, das Entfernen in logs/<land>_entfernen.log.
-export function starten(land: string, aktion: Aktion): string[] {
-  const logs = path.join(datenOrdner, "logs");
-  mkdirSync(logs, { recursive: true });
-  const datei = (name: string) => path.join(logs, `${land.toLowerCase()}_${name}.log`);
-  const lauf = (cmd: string, log: string) => `${IMPORTER} ${cmd} > '${datei(log)}' 2>&1`;
-
-  const schritte: string[] = [];
-  const dateien: string[] = [];
-  if (aktion === "entfernen" || aktion === "neuladen") {
-    dateien.push(datei("entfernen"));
-    // Beim Zurücksetzen wird der Platz gleich wieder gebraucht, deshalb dort ohne --platz
-    schritte.push(lauf(`entfernen --land ${land} --rohdaten ${aktion === "entfernen" ? "--platz " : ""}--kein-test --ja`, "entfernen"));
-  }
-  if (aktion !== "entfernen") {
-    const arten = pipelines(land);
-    dateien.push(...arten.map((a) => datei(ARTEN[a].log)));
-    const imp = (a: Art) => lauf(`${ARTEN[a].befehl} --land ${land}`, ARTEN[a].log);
-    // Adressen entstehen aus den Flurstücken; die übrigen Datenarten laufen auch, wenn eine andere scheitert
-    const importe = [
-      `if ${imp("alkis_flurstuecke")}; then ${imp("adressen")}; ` +
-        `else echo 'FEHL: übersprungen, weil der Flurstücks-Import gescheitert ist' > '${datei("adressen")}'; fi`,
-      ...arten.filter((a) => a !== "alkis_flurstuecke" && a !== "adressen").map(imp),
-    ].join("; ");
-    schritte.push(`{ ${importe}; }`);
-  }
-  // Logdateien sofort anlegen, damit die Übersicht den Lauf gleich anzeigt
-  dateien.forEach((d, i) => writeFileSync(d, i === 0 ? "gestartet\n" : "wartet\n"));
-  const kind = spawn("sh", ["-c", schritte.join(" && ")], {
-    cwd: path.join(process.cwd(), ".."),
-    detached: true,
-    stdio: "ignore",
-    env: umgebung(),
-  });
-  kind.unref();
-  return dateien;
+export function onlinePruefen(): void {
+  if (!onlinePruefungLaeuft()) importerStarten("online-pruefen", "online_pruefen.log");
 }

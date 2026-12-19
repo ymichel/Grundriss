@@ -255,6 +255,12 @@ def _laden(client: httpx.Client, url: str, ziel: Path) -> None:
             print(f"  {ziel.name}: {fehler}, neuer Versuch", flush=True)
 
 
+def _index_schreiben(datei: Path, index: dict) -> None:
+    tmp = datei.with_suffix(".tmp")
+    tmp.write_text(json.dumps(index, indent=1))
+    tmp.replace(datei)
+
+
 def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Path, dict]:
     spiegel = basis / "kacheln"
     spiegel.mkdir(parents=True, exist_ok=True)
@@ -283,12 +289,18 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
 
         # viele kleine Kacheln (NW, NI): mehr parallele Abrufe, sonst bremst die Latenz je Datei
         with ThreadPoolExecutor(max_workers=2 if land == "HE" else 16 if land in ("NW", "NI", "RP") else 6) as pool:
-            for i, name in enumerate(pool.map(eine, zu_laden), 1):
-                index[name] = auswahl[name]
-                if i % 200 == 0 or i == len(zu_laden) or land == "HE":
-                    index_datei.write_text(json.dumps(index, indent=1))
-                    print(f"  {i}/{len(zu_laden)} Kacheln geladen", flush=True)
-    index_datei.write_text(json.dumps(index, indent=1))
+            try:
+                for i, name in enumerate(pool.map(eine, zu_laden), 1):
+                    index[name] = auswahl[name]
+                    if i % 200 == 0 or i == len(zu_laden) or land == "HE":
+                        _index_schreiben(index_datei, index)
+                        print(f"  {i}/{len(zu_laden)} Kacheln geladen", flush=True)
+            except BaseException:
+                # angehalten oder Fehler: wartende Abrufe verwerfen, Erreichtes merken
+                pool.shutdown(wait=False, cancel_futures=True)
+                _index_schreiben(index_datei, index)
+                raise
+    _index_schreiben(index_datei, index)
     meta = {
         "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HH": HH_CKAN, "NW": NW_BASIS, "NI": NI_BUCKET, "MV": MV_ATOM, "SN": SN_DAV, "RP": RP_META4, "ST": ST_BASIS}[land],
         "kacheln": sorted(auswahl),
@@ -296,6 +308,7 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
         "vollstaendig": not limit,
         "abgerufen": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    (basis / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     return spiegel, meta
 
 
@@ -716,9 +729,13 @@ def abgleichen(conn: psycopg.Connection, land: str, stichtag: date, meta: dict, 
 
 
 def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum: date,
-                limit: int | None = None, nur_download: bool = False, erzwingen: bool = False) -> Ergebnis | None:
+                limit: int | None = None, nur_download: bool = False, erzwingen: bool = False,
+                nur_import: bool = False) -> Ergebnis | None:
     basis = data_dir / "raw" / land / QUELLE
-    spiegel, meta = herunterladen(basis, land, limit)
+    if nur_import:
+        spiegel, meta = basis / "kacheln", json.loads((basis / "meta.json").read_text(encoding="utf-8"))
+    else:
+        spiegel, meta = herunterladen(basis, land, limit)
     if nur_download:
         return None
     print(f"Lese {len(meta['kacheln'])} Kacheln (Stand bis {meta['stand']})", flush=True)

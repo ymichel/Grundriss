@@ -91,7 +91,7 @@ def _mv_stand(a: dict) -> str:
 
 
 def _he_staging(conn: psycopg.Connection, basis: Path) -> None:
-    meta = bplan_he.herunterladen(basis)
+    meta = json.loads((basis / "meta.json").read_text(encoding="utf-8"))
     with conn.cursor() as cur:
         cur.execute("TRUNCATE staging.bplan")
         with cur.copy("COPY staging.bplan (land, plan_id, attribute, gml) FROM STDIN") as cp:
@@ -100,20 +100,29 @@ def _he_staging(conn: psycopg.Connection, basis: Path) -> None:
     conn.commit()
 
 
-def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum: date) -> Ergebnis:
-    basis = data_dir / "raw" / land / QUELLE / abrufdatum.isoformat()
-    ordner = {}
+def herunterladen(basis: Path, land: str) -> None:
     if land == "HE":
-        _he_staging(conn, basis)
-        return _abgleichen(conn, land, abrufdatum, basis)
+        bplan_he.herunterladen(basis)
+        return
     for stand, typ in EBENEN[land].items():
         # MV: ohne Sortierung liefert der Dienst seitenweise Dubletten (und lässt dafür andere Pläne aus)
         q = WfsQuelle(url=URL[land], typename=typ, sort_by="gmlid" if land == "MV" else None, seitengroesse=5000,
                       json_typ={"HH": "application/geo+json", "MV": "application/json; subtype=geojson"}.get(land, "application/json"))
         print(f"{land} {stand}: {typ}", flush=True)
         wfs.herunterladen(q, basis / stand)
-        ordner[stand] = basis / stand
 
+
+def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum: date,
+                nur_download: bool = False, nur_import: bool = False) -> Ergebnis | None:
+    basis = data_dir / "raw" / land / QUELLE / abrufdatum.isoformat()
+    if not nur_import:
+        herunterladen(basis, land)
+    if nur_download:
+        return None
+    if land == "HE":
+        _he_staging(conn, basis)
+        return _abgleichen(conn, land, abrufdatum, basis)
+    ordner = {stand: basis / stand for stand in EBENEN[land]}
     with conn.cursor() as cur:
         cur.execute("TRUNCATE staging.bplan")
         with cur.copy("COPY staging.bplan (land, plan_id, attribute, geojson) FROM STDIN") as cp:

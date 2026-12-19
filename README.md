@@ -224,7 +224,10 @@ Die Knöpfe stehen im Landesfeld und gelten immer für alle Datenarten, die es f
 - **Entfernen** löscht alle Daten des Landes samt Historie und Rohdateien und gibt den Plattenplatz frei (Flurstücke, Gebäude und Adressen sind je Land partitioniert und werden nur geleert; die kleinen Tabellen schreibt `VACUUM FULL` neu). Eingetragene GRZ-Werte (`bplan.festsetzung`) bleiben.
 - Unter „Mehr“ steht **Zurücksetzen (Historie wird gelöscht)**: entfernen und neu laden, nur nach Importfehlern oder Strukturänderungen nötig.
 - Jede Aktion fragt vorher nach.
-- Solange ein Import läuft (auch ein von Hand gestarteter), sind alle Knöpfe gesperrt und die Seite zeigt den Fortschritt in Prozent.
+- Jede Aktion kommt als Auftrag in eine Warteschlange, auch mehrere Länder nacheinander. Die Liste **Aufträge** zeigt je Land eine Zeile mit Fortschritt und aufgeklappt die einzelnen Schritte (je Datenart Download und Import).
+  - Es läuft höchstens ein Download und daneben höchstens ein Import oder Entfernen. Scheitert ein Schritt, entfallen nur die Schritte, die ihn brauchen; mit „Neu starten“ geht es dort weiter.
+  - Downloads lassen sich pausieren und auch an einem anderen Tag fortsetzen. Importe lassen sich nur abbrechen, dann bleibt der bisherige Datenstand. Ein laufendes Entfernen wird immer zu Ende geführt.
+  - Die Warteschlange steht in der Datenbank (`meta.auftrag`) und wird vom Hintergrundprozess `grundriss arbeiter` abgearbeitet, den die Oberfläche bei Bedarf startet. Nach einem Neustart läuft sie weiter.
 - Wer die Aktionen auslösen darf, regelt `GRUNDRISS_AKTIONEN` in `config/grundriss.env` (Standard: nur der Rechner, auf dem Docker läuft). Die Logs liegen unter `data/logs/<land>_<art>.log`.
 
 ## Lizenz

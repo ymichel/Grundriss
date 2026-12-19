@@ -93,7 +93,13 @@ def nur_aus_flurstuecken(conn: psycopg.Connection, land: str) -> dict:
     return {"import_lauf": lauf, "anzahl": anzahl}
 
 
-def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum: date) -> dict:
+def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum: date,
+                nur_download: bool = False, nur_import: bool = False) -> dict | None:
+    if nur_download:
+        # nur Berlin hat eine eigene Quelle, sonst stammen die Adressen aus den Flurstücken
+        if land == "BE":
+            wfs.herunterladen(BE_WFS, data_dir / "raw" / "BE" / QUELLE / abrufdatum.isoformat())
+        return None
     if land not in ("BE", "BB"):
         return nur_aus_flurstuecken(conn, land)
     with conn.cursor() as cur:
@@ -101,7 +107,8 @@ def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum:
         cur.execute("CREATE UNLOGGED TABLE staging.adresse (attribute jsonb, geojson text, wkb bytea)")
         if land == "BE":
             ordner = data_dir / "raw" / "BE" / QUELLE / abrufdatum.isoformat()
-            meta = wfs.herunterladen(BE_WFS, ordner)
+            meta = (json.loads((ordner / "meta.json").read_text(encoding="utf-8")) if nur_import
+                    else wfs.herunterladen(BE_WFS, ordner))
             url = BE_WFS.url
             with cur.copy("COPY staging.adresse (attribute, geojson) FROM STDIN") as cp:
                 for f in wfs.features_lesen(ordner):

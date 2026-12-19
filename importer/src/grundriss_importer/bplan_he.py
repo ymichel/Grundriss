@@ -102,6 +102,8 @@ def _typen(client: httpx.Client, basis: str) -> tuple[str, list[str]]:
 
 def herunterladen(basis_ordner: Path) -> dict:
     basis_ordner.mkdir(parents=True, exist_ok=True)
+    # meta.json entsteht erst am Ende: fehlt sie, wird ein unterbrochener Abruf fortgesetzt
+    fortsetzen = not (basis_ordner / "meta.json").exists()
     with _client() as client:
         liste = dienste(client)
         print(f"B-Pläne HE: {len(liste)} Dienste gefunden", flush=True)
@@ -116,22 +118,31 @@ def herunterladen(basis_ordner: Path) -> dict:
                 for t in typen:
                     params = {"SERVICE": "WFS", "REQUEST": "GetFeature", "VERSION": version, "SRSNAME": "EPSG:25832"}
                     params["TYPENAMES" if version.startswith("2") else "TYPENAME"] = t
+                    name = hashlib.sha1((url + t).encode()).hexdigest()[:16] + ".gml.gz"
+                    if fortsetzen and (basis_ordner / name).exists():
+                        eintrag["dateien"].append({"typ": t, "datei": name})
+                        continue
                     r = client.get(_url(url, **params))
                     r.raise_for_status()
                     if b"ExceptionReport" in r.content[:2000] or not r.content.lstrip().startswith(b"<"):
                         raise RuntimeError(r.text[:200])
-                    name = hashlib.sha1((url + t).encode()).hexdigest()[:16] + ".gml.gz"
-                    (basis_ordner / name).write_bytes(gzip.compress(r.content))
+                    tmp = basis_ordner / (name + ".tmp")
+                    tmp.write_bytes(gzip.compress(r.content))
+                    tmp.rename(basis_ordner / name)
                     eintrag["dateien"].append({"typ": t, "datei": name})
             except Exception as fehler:  # einzelne Kommunen fallen öfter aus, der Rest läuft weiter
                 eintrag["fehler"] = str(fehler)[:300]
             return eintrag
 
         with ThreadPoolExecutor(max_workers=6) as pool:
-            for i, e in enumerate(pool.map(einer, liste.items()), 1):
-                protokoll.append(e)
-                if i % 20 == 0 or i == len(liste):
-                    print(f"  {i}/{len(liste)} Dienste abgefragt", flush=True)
+            try:
+                for i, e in enumerate(pool.map(einer, liste.items()), 1):
+                    protokoll.append(e)
+                    if i % 20 == 0 or i == len(liste):
+                        print(f"  {i}/{len(liste)} Dienste abgefragt", flush=True)
+            except BaseException:
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
     meta = {"dienste": protokoll, "abgerufen": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     (basis_ordner / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))
     ok = sum(1 for e in protokoll if e["dateien"])

@@ -427,7 +427,9 @@ def abgleichen(conn: psycopg.Connection, land: str, abrufdatum: date, meta: dict
 
 def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum: date,
                 rohdaten: Path | None = None, jahre: list[int] | None = None,
-                nur_download: bool = False, erzwingen: bool = False) -> Ergebnis | None:
+                nur_download: bool = False, erzwingen: bool = False, nur_import: bool = False) -> Ergebnis | None:
+    if nur_import:
+        rohdaten = data_dir / "raw" / land / QUELLE / abrufdatum.isoformat()
     if rohdaten:
         ordner = rohdaten
         meta = json.loads((ordner / "meta.json").read_text(encoding="utf-8"))

@@ -72,7 +72,7 @@ def herunterladen(q: WfsQuelle, ziel: Path, limit: int | None = None) -> dict:
     """Lädt alle Objekte seitenweise nach `ziel`. Gibt die Metadaten zurück (auch als meta.json).
 
     Ein Ordner gehört zu genau einem Abruf. Fehlen Seiten, werden nur diese nachgeladen,
-    aber nur wenn die Quelle noch gleich viele Objekte meldet.
+    aber nur wenn die Quelle noch gleich viele Objekte meldet; sonst beginnt der Abruf neu.
     """
     ziel.mkdir(parents=True, exist_ok=True)
     meta_datei = ziel / "meta.json"
@@ -84,11 +84,13 @@ def herunterladen(q: WfsQuelle, ziel: Path, limit: int | None = None) -> dict:
         if meta_datei.exists():
             meta = json.loads(meta_datei.read_text(encoding="utf-8"))
             if (meta["anzahl_quelle"], meta["anzahl_geladen"], meta["seitengroesse"]) != (gesamt, soll, q.seitengroesse):
-                raise RuntimeError(
-                    f"{ziel} gehört zu einem anderen Abruf ({meta['anzahl_quelle']} Objekte in der Quelle, "
-                    f"jetzt {gesamt}). Bitte einen neuen Ordner nehmen."
-                )
-        else:
+                # Seiten verschiedener Stände passen nicht zusammen
+                print(f"Die Quelle hat sich seit dem Beginn des Abrufs geändert ({meta['anzahl_quelle']} -> {gesamt} Objekte), "
+                      "der Download beginnt neu", flush=True)
+                for alt in ziel.glob("seite_*"):
+                    alt.unlink()
+                meta_datei.unlink()
+        if not meta_datei.exists():
             meta = {
                 "url": q.url,
                 "typename": q.typename,

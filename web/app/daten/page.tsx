@@ -3,64 +3,74 @@ import path from "node:path";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { datenOrdner, pool } from "@/lib/db";
-import { laeuft as importerLaeuft, onlinePruefen, onlinePruefungLaeuft, pipelines } from "@/lib/pipeline";
+import { arbeiterSicherstellen, istOffen, liste, type Schritt } from "@/lib/auftraege";
+import { ARTEN as PIPELINE_ARTEN, laeuft as importerLaeuft, onlinePruefen, onlinePruefungLaeuft, pipelines } from "@/lib/pipeline";
 import Aktualisieren from "./Aktualisieren";
+import Auftraege, { type GruppenAnsicht } from "./Auftraege";
 import Knoepfe from "./Knoepfe";
 import OnlinePruefen from "./OnlinePruefen";
 import { versionInfo } from "@/lib/version";
 
-// Fortschritt laufender Downloads und Importe aus den Logdateien (logs/<land>_<art>…log, in den letzten 5 Minuten geschrieben)
+type Fortschritt = { prozent: number | null; phase: string };
+
+// Was ein Importer gerade tut, aus den Zeilen seiner Logdatei
+function ausLog(zeilen: string[]): Fortschritt {
+  const letzte = zeilen[zeilen.length - 1] ?? "";
+  if (/^Wartet auf/.test(letzte)) return { prozent: null, phase: "wartet auf einen anderen Import" };
+  const bruch = [...zeilen].reverse().map((z) => z.match(/(\d+)\/(\d+)/)).find(Boolean);
+  const phase = /gelesen/.test(letzte) ? "Rohdaten lesen" : /Seite|geladen|abgefragt/.test(letzte) ? "Download"
+    : /staging|Abgleich|Lese/.test(letzte) ? "Import in die Datenbank" : "läuft";
+  const prozent = bruch && phase !== "Import in die Datenbank" ? Math.min(100, (100 * Number(bruch[1])) / Number(bruch[2])) : null;
+  return { prozent, phase };
+}
+const logZeilen = (datei: string): string[] => {
+  try { return readFileSync(datei, "utf8").trim().split("\n"); } catch { return []; }
+};
+
+// Von Hand gestartete Importer: Logdateien logs/<land>_<art>…log, in den letzten 5 Minuten geschrieben
 const LOG_ART: Record<string, Art> = {
   flurstuecke: "alkis_flurstuecke", lod2: "lod2", boris: "boris", adressen: "adressen", bplan: "bplan",
 };
-type Fortschritt = { prozent: number | null; phase: string };
-function fortschritte(aktiv: boolean): Map<string, Fortschritt> {
+function vonHand(): Map<string, Fortschritt> {
   const erg = new Map<string, Fortschritt>();
   const ordner = path.join(datenOrdner, "logs");
   let dateien: string[] = [];
   try { dateien = readdirSync(ordner); } catch { return erg; }
   for (const d of dateien) {
     const m = d.match(/^([a-z]{2})_(flurstuecke|lod2|boris|adressen|bplan)/);
-    if (!m) continue;
-    const datei = path.join(ordner, d);
-    // Solange ein Importer läuft, zählen auch ältere Logs (wartende Schritte), sonst nur die letzten 5 Minuten
-    const alter = Date.now() - statSync(datei).mtime.getTime();
-    const zeilen = readFileSync(datei, "utf8").trim().split("\n");
-    const letzte = zeilen[zeilen.length - 1] ?? "";
-    const schluessel = `${m[1].toUpperCase()}:${LOG_ART[m[2]]}`;
-    if (/Error|Traceback|SystemExit|FEHL/.test(zeilen.slice(-5).join(" ")) && alter < 60 * 60 * 1000) {
-      erg.set(schluessel, { prozent: null, phase: `Fehlgeschlagen (Log: logs/${d})` });
-      continue;
-    }
-    // ältere Logs nur, wenn sie einen wartenden Schritt eines laufenden Auftrags markieren
-    if (alter > 5 * 60 * 1000 && !(aktiv && /^(wartet|gestartet)$/.test(letzte))) continue;
-    if (/^Fertig/.test(letzte) || / entfernt: /.test(letzte) && !aktiv) continue;
-    if (letzte === "wartet") { erg.set(schluessel, { prozent: null, phase: "wartet" }); continue; }
-    const bruch = [...zeilen].reverse().map((z) => z.match(/(\d+)\/(\d+)/)).find(Boolean);
-    const phase = /gelesen/.test(letzte) ? "Rohdaten lesen" : /Seite|geladen/.test(letzte) ? "Download"
-      : /staging|Abgleich|Lese/.test(letzte) ? "Import in die Datenbank" : "läuft";
-    const prozent = bruch && phase !== "Import in die Datenbank" ? Math.min(100, (100 * Number(bruch[1])) / Number(bruch[2])) : null;
-    erg.set(schluessel, { prozent, phase });
+    if (!m || Date.now() - statSync(path.join(ordner, d)).mtime.getTime() > 5 * 60 * 1000) continue;
+    const zeilen = logZeilen(path.join(ordner, d));
+    if (/^Fertig/.test(zeilen[zeilen.length - 1]) || /Error|Traceback|SystemExit/.test(zeilen.slice(-5).join(" "))) continue;
+    erg.set(`${m[1].toUpperCase()}:${LOG_ART[m[2]]}`, ausLog(zeilen));
   }
   return erg;
 }
 
-// Laufendes oder gescheitertes Entfernen je Land (logs/<land>_entfernen.log)
-function entfernungen(aktiv: boolean): Map<string, string> {
-  const erg = new Map<string, string>();
-  const ordner = path.join(datenOrdner, "logs");
-  let dateien: string[] = [];
-  try { dateien = readdirSync(ordner); } catch { return erg; }
-  for (const d of dateien) {
-    const m = d.match(/^([a-z]{2})_entfernen\.log$/);
-    if (!m) continue;
-    const alter = Date.now() - statSync(path.join(ordner, d)).mtime.getTime();
-    const text = readFileSync(path.join(ordner, d), "utf8").trim();
-    const letzte = text.split("\n").pop() ?? "";
-    if (/Traceback|Error/.test(text)) {
-      if (alter < 60 * 60 * 1000) erg.set(m[1].toUpperCase(), `Entfernen fehlgeschlagen (Log: logs/${d})`);
-    } else if (aktiv && !/^Fertig/.test(letzte) && alter < 2 * 60 * 60 * 1000) {
-      erg.set(m[1].toUpperCase(), letzte === "gestartet" ? "wird entfernt …" : `wird entfernt: ${letzte}`);
+// Aufträge der Warteschlange
+const schrittLog = (s: Schritt) => `logs/${s.land.toLowerCase()}_${s.art ? PIPELINE_ARTEN[s.art].log : "entfernen"}.log`;
+function schrittStand(s: Schritt): Fortschritt {
+  if (s.status === "laeuft") {
+    const zeilen = logZeilen(path.join(datenOrdner, schrittLog(s)));
+    if (s.phase === "entfernen") return { prozent: null, phase: zeilen.length < 2 ? "wird entfernt" : `wird entfernt: ${zeilen[zeilen.length - 1]}` };
+    const f = ausLog(zeilen);
+    return f.phase === "läuft" ? { ...f, phase: PHASE_TITEL[s.phase] } : f;
+  }
+  return { prozent: null, phase: s.status === "wartet" || s.status === "pausiert" ? s.status : s.meldung ?? "" };
+}
+const AKTION_TITEL = { laden: "laden", aktualisieren: "aktualisieren", neuladen: "zurücksetzen", entfernen: "entfernen" };
+const PHASE_TITEL = { download: "Download", import: "Import", entfernen: "Entfernen" };
+const schrittTitel = (s: Schritt) =>
+  s.phase === "entfernen" ? "Entfernen" : `${ARTEN.find((a) => a.quelle === s.art)?.titel}, ${PHASE_TITEL[s.phase]}`;
+
+// Anzeige je Zelle: der laufende, sonst der gescheiterte, pausierte oder wartende Schritt der Datenart
+function jeZelle(gruppen: Schritt[][], neueste: Map<string, number>): Map<string, Fortschritt> {
+  const erg = new Map<string, Fortschritt>();
+  for (const g of gruppen) {
+    if (neueste.get(g[0].land) !== g[0].gruppe) continue;
+    for (const art of new Set(g.map((s) => s.art))) {
+      const s = ["laeuft", "fehler", "pausiert", "wartet"].map((st) => g.find((x) => x.art === art && x.status === st)).find(Boolean);
+      if (!art || !s) continue;
+      erg.set(`${s.land}:${art}`, s.status === "fehler" ? { prozent: null, phase: `Fehlgeschlagen (Log: ${schrittLog(s)})` } : schrittStand(s));
     }
   }
   return erg;
@@ -208,8 +218,28 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
   const vonHier = (await headers()).get("x-grundriss-lokal") === "1";
   const importAktiv = importerLaeuft();
   const version = await versionInfo();
-  const gesperrt = importAktiv || !vonHier;
-  const laufend = fortschritte(importAktiv);
+  const auftraege = await liste();
+  if (auftraege.some((g) => g.some(istOffen))) await arbeiterSicherstellen();
+  const neueste = new Map<string, number>();
+  for (const [s] of auftraege) neueste.set(s.land, Math.max(s.gruppe, neueste.get(s.land) ?? 0));
+  const offenesLand = new Set(auftraege.filter((g) => g.some(istOffen)).map((g) => g[0].land));
+  const laufend = new Map([...vonHand(), ...jeZelle(auftraege, neueste)]);
+  const auftragHier = auftraege.some((g) => g.some((s) => s.status === "laeuft" || s.status === "wartet"));
+  const landName = new Map(laender.rows.map((l) => [l.kuerzel, l.name]));
+  const gruppen: GruppenAnsicht[] = auftraege.map((g) => ({
+    gruppe: g[0].gruppe, titel: `${landName.get(g[0].land)} ${AKTION_TITEL[g[0].aktion]}`, neuester: neueste.get(g[0].land) === g[0].gruppe,
+    zeit: g.some(istOffen) ? `eingereiht ${zeit(g[0].erstellt)}`
+      : `beendet ${zeit(g.reduce<Date | null>((m, s) => (s.beendet && (!m || s.beendet > m) ? s.beendet : m), null))}`,
+    schritte: g.map((s) => {
+      const stand = schrittStand(s);
+      return {
+        id: s.id, titel: schrittTitel(s), phase: s.phase, status: s.status, wunsch: s.wunsch, nach: s.nach,
+        // „Flurstücke, Download“ sagt schon, was läuft
+        text: (istOffen(s) && s.status !== "laeuft") || /^(Download|Import)/.test(stand.phase) ? "" : stand.phase, prozent: stand.prozent, log: schrittLog(s),
+        zeit: s.beendet ? zeit(s.beendet) : s.gestartet && s.status === "laeuft" ? `seit ${zeit(s.gestartet)}` : "",
+      };
+    }),
+  }));
   const rohHinweis = (land: string, quelle: Art, abruf: string | null) => {
     const r = roh.get(`${land}:${quelle}`);
     if (!r || (abruf && r.datum <= abruf)) return null;
@@ -222,11 +252,10 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
   const hatDaten = (k: string) => zelle.has(`${k}:alkis_flurstuecke`);
   const hatWas = (k: string) => ARTEN.some((a) => zelle.has(`${k}:${a.quelle}`));
   const geladen = (k: string) => (hatWas(k) ? 0 : 1);
-  const weg = entfernungen(importAktiv);
-  const wirdEntfernt = laender.rows.filter((l) => weg.get(l.kuerzel)?.startsWith("wird entfernt")).map((l) => l.name);
+  const entfernen = new Map(auftraege.flat().filter((s) => s.phase === "entfernen" && s.status === "laeuft").map((s) => [s.land, schrittStand(s).phase]));
   const status = (k: string) =>
     hatWas(k) ? (pipelines(k).every((a) => zelle.has(`${k}:${a}`)) ? "geladen" : "teilweise geladen")
-      : [...laufend.keys()].some((x) => x.startsWith(k + ":")) ? "wird geladen"
+      : offenesLand.has(k) || [...laufend.keys()].some((x) => x.startsWith(k + ":") && neueste.get(k) === undefined) ? "wird geladen"
       : pipelines(k).length > 0 ? "Pipeline vorhanden, nicht geladen" : STATUS[k]?.text ?? "–";
   const alle = [...laender.rows].sort((a, b) => geladen(a.kuerzel) - geladen(b.kuerzel) || a.name.localeCompare(b.name, "de"));
 
@@ -247,13 +276,12 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
         Online-Stand {zuletztGeprueft ? `geprüft am ${zeit(zuletztGeprueft)}` : "noch nicht geprüft"} (automatisch einmal täglich,
         ohne Download){vonHier || pruefungLaeuft ? <OnlinePruefen laeuft={pruefungLaeuft} gesperrt={!vonHier} /> : null}
       </p>
-      {(importAktiv || laufend.size > 0 || pruefungLaeuft) && <Aktualisieren />}
+      {(importAktiv || auftragHier || laufend.size > 0 || pruefungLaeuft) && <Aktualisieren sekunden={auftragHier ? 5 : 20} />}
       {!vonHier && <p className="klein hinweis-lauf">Laden, Aktualisieren und Entfernen sind von diesem Gerät aus gesperrt (Einstellung GRUNDRISS_AKTIONEN in config/grundriss.env).</p>}
-      {importAktiv && <p className="klein hinweis-lauf">
-        {wirdEntfernt.length > 0
-          ? `${wirdEntfernt.join(", ")} wird entfernt. Weitere Aktionen sind gesperrt, bis das fertig ist.`
-          : "Ein Import läuft. Weitere Aktionen sind gesperrt, bis er fertig ist."}
+      {importAktiv && !auftragHier && <p className="klein hinweis-lauf">
+        Ein von Hand gestarteter Import läuft. Neue Aufträge kannst du trotzdem einreihen; ihr Import beginnt, wenn er fertig ist.
       </p>}
+      <Auftraege gruppen={gruppen} gesperrt={!vonHier} />
       <nav className="tabs">
         <Link href="/daten" className={ansicht === "geladen" ? "aktiv" : ""}>
           Geladen ({alle.filter((l) => geladen(l.kuerzel) === 0).length})
@@ -276,14 +304,14 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
               <th>
                 {l.name}
                 {pipelines(l.kuerzel).length > 0 && (
-                  <Knoepfe land={l.kuerzel} landName={l.name} gesperrt={gesperrt}
+                  <Knoepfe land={l.kuerzel} landName={l.name} gesperrt={!vonHier} offen={offenesLand.has(l.kuerzel)}
                            arten={ARTEN.filter((a) => pipelines(l.kuerzel).includes(a.quelle)).map((a) => a.titel)}
                            aktionen={hatWas(l.kuerzel) ? ["aktualisieren", "entfernen", "neuladen"] : ["laden"]} />
                 )}
               </th>
               <td className="statuszelle">
                 {status(l.kuerzel)}
-                {weg.has(l.kuerzel) && <div className="klein">{weg.get(l.kuerzel)}</div>}
+                {entfernen.has(l.kuerzel) && <div className="klein">{entfernen.get(l.kuerzel)}</div>}
               </td>
               {ARTEN.map((a) => {
                 const z = zelle.get(`${l.kuerzel}:${a.quelle}`);
@@ -293,7 +321,7 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
                 if (!z && f) return <td key={a.quelle}><Balken f={f} /></td>;
                 if (!z) return (
                   <td key={a.quelle} className="leer">
-                    {lauf && wirdEntfernt.length === 0 && roh.has(`${l.kuerzel}:${a.quelle}`) ? "Import läuft"
+                    {lauf && entfernen.size === 0 && roh.has(`${l.kuerzel}:${a.quelle}`) ? "Import läuft"
                       : hinweis ?? ZELLE[`${l.kuerzel}:${a.quelle}`] ?? (NICHT_OFFEN.has(`${l.kuerzel}:${a.quelle}`) ? "nicht offen"
                         : pipelines(l.kuerzel).includes(a.quelle) ? "–" : nochNicht)}
                   </td>

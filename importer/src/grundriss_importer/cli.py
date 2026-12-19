@@ -7,9 +7,11 @@ import time
 from datetime import date
 from pathlib import Path
 
-from . import adressen, alkis_flurstuecke, boris, bplan, laender, lod2, online, pruefung
+from . import adressen, alkis_flurstuecke, arbeiter, boris, bplan, laender, lod2, online, pruefung
 from .config import load_settings
 from .db import connect, migrate
+
+SPERRE_IMPORT = 7202
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -61,6 +63,14 @@ def main(argv: list[str] | None = None) -> None:
     pr = sub.add_parser("pruefen", help="Kennzahlen eines Landes ausgeben (nach einem Testlauf)")
     pr.add_argument("--land", required=True, help="Bundesland, z. B. HH")
 
+    for p in (fs, bw, ad, gb, bp):
+        p.add_argument("--datum", type=date.fromisoformat, default=date.today(),
+                       help="Tag des Abrufs (Name des Rohdaten-Ordners); zum Fortsetzen eines älteren Downloads")
+        p.add_argument("--nur-import", action="store_true", help="schon heruntergeladene Rohdaten importieren, ohne Netz")
+    for p in (ad, bp):
+        p.add_argument("--nur-download", action="store_true", help="nur herunterladen, nicht importieren")
+    sub.add_parser("arbeiter", help="Warteschlange der Daten-Seite abarbeiten (endet, wenn nichts mehr wartet)")
+
     args = parser.parse_args(argv)
     settings = load_settings()
 
@@ -73,18 +83,31 @@ def main(argv: list[str] | None = None) -> None:
                 print("Schema ist aktuell.")
             return
 
+        if args.befehl == "arbeiter":
+            arbeiter.starten(conn, settings.data_dir)
+            return
+
+        # Importe teilen sich die Staging-Tabellen: immer nur einer, auch wenn einer von Hand gestartet wird
+        if args.befehl in ("flurstuecke", "bodenrichtwerte", "gebaeude", "bplaene", "adressen", "entfernen") \
+                and not getattr(args, "nur_download", False):
+            if not conn.execute("SELECT pg_try_advisory_lock(%s)", (SPERRE_IMPORT,)).fetchone()[0]:
+                print("Wartet auf einen anderen Import …", flush=True)
+                conn.execute("SELECT pg_advisory_lock(%s)", (SPERRE_IMPORT,))
+            conn.commit()
+
         if args.befehl == "flurstuecke":
             t0 = time.monotonic()
             erg = alkis_flurstuecke.importieren(
                 conn,
                 settings.data_dir,
                 args.land,
-                date.today(),
+                args.datum,
                 rohdaten=args.rohdaten,
                 limit=args.limit,
                 kreise=args.kreise.split(",") if args.kreise else None,
                 nur_download=args.nur_download,
                 erzwingen=args.erzwingen,
+                nur_import=args.nur_import,
             )
             if erg:
                 pruefung.bestand_zaehlen(conn, args.land, "flurstuecke")
@@ -98,9 +121,9 @@ def main(argv: list[str] | None = None) -> None:
         if args.befehl == "bodenrichtwerte":
             t0 = time.monotonic()
             erg = boris.importieren(
-                conn, settings.data_dir, args.land, date.today(), rohdaten=args.rohdaten,
+                conn, settings.data_dir, args.land, args.datum, rohdaten=args.rohdaten,
                 jahre=[int(j) for j in args.jahre.split(",")] if args.jahre else None,
-                nur_download=args.nur_download, erzwingen=args.erzwingen,
+                nur_download=args.nur_download, erzwingen=args.erzwingen, nur_import=args.nur_import,
             )
             if erg:
                 pruefung.bestand_zaehlen(conn, args.land, "bodenrichtwerte")
@@ -113,6 +136,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.befehl == "gebaeude":
             t0 = time.monotonic()
             erg = lod2.importieren(conn, settings.data_dir, args.land, date.today(), limit=args.limit,
+                                   nur_import=args.nur_import,
                                    nur_download=args.nur_download, erzwingen=args.erzwingen)
             if erg:
                 pruefung.bestand_zaehlen(conn, args.land, "gebaeude")
@@ -124,7 +148,10 @@ def main(argv: list[str] | None = None) -> None:
 
         if args.befehl == "bplaene":
             t0 = time.monotonic()
-            erg = bplan.importieren(conn, settings.data_dir, args.land, date.today())
+            erg = bplan.importieren(conn, settings.data_dir, args.land, args.datum,
+                                    nur_download=args.nur_download, nur_import=args.nur_import)
+            if not erg:
+                return
             pruefung.bestand_zaehlen(conn, args.land, "bplaene")
             print(f"Fertig in {time.monotonic() - t0:.0f} s (Importlauf {erg.import_lauf}): {erg.anzahl} Pläne, "
                   f"{erg.neu} neu, {erg.geaendert} geändert, {erg.entfallen} entfallen, {erg.unveraendert} unverändert")
@@ -157,7 +184,10 @@ def main(argv: list[str] | None = None) -> None:
 
         if args.befehl == "adressen":
             t0 = time.monotonic()
-            erg = adressen.importieren(conn, settings.data_dir, args.land, date.today())
+            erg = adressen.importieren(conn, settings.data_dir, args.land, args.datum,
+                                       nur_download=args.nur_download, nur_import=args.nur_import)
+            if not erg:
+                return
             pruefung.bestand_zaehlen(conn, args.land, "adressen")
             print(f"Fertig in {time.monotonic() - t0:.0f} s (Importlauf {erg['import_lauf']}): {erg['anzahl']} Adressen")
 

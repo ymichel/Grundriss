@@ -96,6 +96,14 @@ def herunterladen(basis: Path, kreise: list[str] | None = None) -> tuple[Path, d
     return ordner, meta
 
 
+def neuester_ordner(basis: Path) -> Path:
+    """Jüngster vollständiger Datenstand (Ordnername = Stand der Pakete)."""
+    ordner = sorted(p.parent for p in basis.glob("20??-??-??/meta.json"))
+    if not ordner:
+        raise FileNotFoundError(f"Keine Pakete in {basis}")
+    return ordner[-1]
+
+
 def flurstuecke_lesen(ordner: Path) -> Iterator[tuple[dict, bytes]]:
     """Liefert (Attribute, WKB) aller Flurstücke aus allen Paketen eines Ordners."""
     dateien = sorted(ordner.glob("alkis_shape_*.zip"))

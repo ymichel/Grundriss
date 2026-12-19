@@ -1,20 +1,30 @@
 import { NextResponse } from "next/server";
-import { laeuft, pipelines, starten, type Aktion } from "@/lib/pipeline";
+import { AuftragFehler, befehl, einreihen, type Befehl } from "@/lib/auftraege";
+import { pipelines, type Aktion } from "@/lib/pipeline";
 
-// Pipelines aus der Datenübersicht auslösen. Nur für vertrauenswürdige Absender (siehe GRUNDRISS_AKTIONEN).
+const AKTIONEN: string[] = ["laden", "aktualisieren", "neuladen", "entfernen"] satisfies Aktion[];
+const BEFEHLE: string[] = ["abbrechen", "pausieren", "fortsetzen", "neustarten", "vorziehen"] satisfies Befehl[];
+const fehler = (text: string, status: number) => NextResponse.json({ fehler: text }, { status });
+
+// Aufträge einreihen ({ land, aktion }) oder ändern ({ befehl, gruppe } bzw. { befehl, id }).
 export async function POST(req: Request) {
-  // x-grundriss-lokal setzt nur der Proxy (proxy.mjs), anhand der echten Absenderadresse
-  if (req.headers.get("x-grundriss-lokal") !== "1")
-    return NextResponse.json({ fehler: "nur lokal erlaubt" }, { status: 403 });
+  // x-grundriss-lokal setzt nur der Proxy (proxy.mjs), und nur für vertrauenswürdige Absender
+  if (req.headers.get("x-grundriss-lokal") !== "1") return fehler("nur lokal erlaubt", 403);
 
-  const { land, aktion } = (await req.json()) as { land: string; aktion: Aktion };
-  if (!/^[A-Z]{2}$/.test(land)) return NextResponse.json({ fehler: "Land fehlt" }, { status: 400 });
-  if (!["laden", "aktualisieren", "neuladen", "entfernen"].includes(aktion))
-    return NextResponse.json({ fehler: "unbekannte Aktion" }, { status: 400 });
-  if (!pipelines(land).length)
-    return NextResponse.json({ fehler: "für dieses Land gibt es keine Pipeline" }, { status: 400 });
-  if (laeuft()) return NextResponse.json({ fehler: "Es läuft bereits ein Import oder ein Entfernen. Bitte warten." }, { status: 409 });
-
-  const log = starten(land, aktion);
-  return NextResponse.json({ gestartet: true, log });
+  const a = (await req.json()) as { land?: string; aktion?: string; befehl?: string; gruppe?: number; id?: number };
+  try {
+    if (a.befehl !== undefined) {
+      if (!BEFEHLE.includes(a.befehl)) return fehler("unbekannter Befehl", 400);
+      if (!Number.isSafeInteger(a.id ?? a.gruppe)) return fehler("Auftrag fehlt", 400);
+      await befehl(a.befehl as Befehl, a.id != null ? { id: a.id } : { gruppe: a.gruppe });
+      return NextResponse.json({ ok: true });
+    }
+    if (!a.land || !/^[A-Z]{2}$/.test(a.land)) return fehler("Land fehlt", 400);
+    if (!a.aktion || !AKTIONEN.includes(a.aktion)) return fehler("unbekannte Aktion", 400);
+    if (!pipelines(a.land).length) return fehler("für dieses Land gibt es keine Pipeline", 400);
+    return NextResponse.json({ gruppe: await einreihen(a.land, a.aktion as Aktion) });
+  } catch (e) {
+    if (e instanceof AuftragFehler) return fehler(e.message, 409);
+    throw e;
+  }
 }
