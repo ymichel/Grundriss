@@ -67,6 +67,8 @@ def flurstuecke(client: httpx.Client, land: str, lauf: dict) -> Befund:
         pakete = lgb_shape.pakete(client)
         return _datum(max(p["stand"] for p in pakete.values()), str(lauf["stichtag"]),
                       "Änderungsdatum der Kreispakete beim LGB")
+    if land == "SH":
+        return Befund("unbekannt", None, None, "der Dienst nennt keine Gesamtzahl; nur durch neues Laden prüfbar")
     q = alkis_flurstuecke.WFS[land]
     return _anzahl(_hits(client, q.url, q.typename), lauf["anzahl_quelle"])
 

@@ -730,7 +730,9 @@ def abgleichen(conn: psycopg.Connection, land: str, abrufdatum: date, meta: dict
         cur.execute("DROP INDEX staging.boris_flaeche_flaeche_id_idx")
         cur.execute("SELECT count(*) FILTER (WHERE geom IS NULL OR ST_IsEmpty(geom)) FROM neu")
         ohne_geom = cur.fetchone()[0]
-        if ohne_geom and not erzwingen:
+        cur.execute("SELECT count(*) FROM neu")
+        # Einzelne Zonen ohne Fläche kommen vor (Hamburg 2026: 6 von 267.191, nur ein Punkt) und werden übersprungen
+        if ohne_geom > cur.fetchone()[0] / 1000 and not erzwingen:
             raise RuntimeError(f"{ohne_geom} Zonen ohne Geometrie. Mit --erzwingen werden sie übersprungen.")
         cur.execute("DELETE FROM neu WHERE geom IS NULL OR ST_IsEmpty(geom)")
         cur.execute("CREATE UNIQUE INDEX ON neu (stichtag, zone_id)")

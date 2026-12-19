@@ -18,7 +18,7 @@ from pathlib import Path
 
 import psycopg
 
-from . import lgb_shape, wfs
+from . import lgb_shape, sh_flurstuecke, wfs
 from .db import partition
 from .wfs import WfsQuelle
 
@@ -57,6 +57,8 @@ VEREINFACHT = {
            "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV)"),
     "HB": ("https://geodienste.bremen.de/wfs_hduk2958loah3976niun", 25832,
            "Landesamt GeoInformation Bremen, CC BY 4.0, Daten bearbeitet"),
+    # nur gespeicherte Abfragen je Gemeinde, siehe sh_flurstuecke
+    "SH": (sh_flurstuecke.URL, 25832, "© GeoBasis-DE/LVermGeo SH/CC BY 4.0, Daten bearbeitet"),
     "SL": ("https://geoportal.saarland.de/registry/wfs/414", 25832,
            "© GeoBasis DE/LVGL-SL ({jahr}), dl-de/by-2-0, www.lvgl.saarland.de, Daten bearbeitet"),
 }
@@ -369,7 +371,7 @@ def importieren(
         meta = json.loads((ordner / "meta.json").read_text(encoding="utf-8"))
     elif land in WFS:
         ordner = rohdaten_ordner(data_dir, land, abrufdatum, limit)
-        meta = wfs.herunterladen(WFS[land], ordner, limit)
+        meta = sh_flurstuecke.herunterladen(ordner, limit) if land == "SH" else wfs.herunterladen(WFS[land], ordner, limit)
     elif land == "BB":
         ordner, meta = lgb_shape.herunterladen(basis, kreise)
     else:

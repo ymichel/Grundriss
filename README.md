@@ -134,6 +134,7 @@ Jeder Importlauf speichert seine Quellenangabe in `meta.import_lauf.quellenangab
 | Mecklenburg-Vorpommern | LAiV | LAiV (WFS) | CC BY 4.0 |
 | Sachsen-Anhalt | LVermGeo ST | LVermGeo ST (CSV je Stichtag) | dl-de/by-2.0 |
 | Thüringen | TLBG | TLBG (WFS) | Bodenrichtwerte und Gebäude CC BY 4.0 |
+| Schleswig-Holstein | LVermGeo SH (WFS, Abruf je Gemeinde) | – | CC BY 4.0 |
 | Saarland | LVGL (WFS) | – | dl-de/by-2.0 |
 | Sachsen, Rheinland-Pfalz | jeweiliges Landesamt | – | je Land, siehe Quellenvermerk |
 
@@ -141,7 +142,7 @@ Grundkarte: basemap.de (© GeoBasis-DE / BKG, CC BY 4.0). Luftbilder: live aus d
 Bayern stellt Flurstücke und Bodenrichtwerte nur kostenpflichtig bereit und wird nicht unterstützt.
 Bebauungspläne kommen aus kommunalen Diensten; einige davon erlauben nur eine nicht kommerzielle Nutzung,
 Grundriss markiert solche Pläne im Steckbrief.
-Für die Stadt Bremen liefert ein XPlanung-Dienst bei einem Teil der Pläne die GRZ je Baugebiet; sie erscheint dann von selbst im Steckbrief.
+Für die Stadt Bremen und Schleswig-Holstein liefern XPlanung-Dienste bei einem Teil der Pläne die GRZ je Baugebiet; sie erscheint dann von selbst im Steckbrief.
 Im Saarland hat nur ein Teil der Gemeinden einen Dienst, ohne GRZ und ohne Datum des Inkrafttretens.
 
 ## Importer Adressen

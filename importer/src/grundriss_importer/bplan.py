@@ -23,7 +23,8 @@ HH_URL = "https://geodienste.hamburg.de/HH_WFS_Bebauungsplaene"
 MV_URL = "https://www.geodaten-mv.de/dienste/bauleitplan_wfs"
 BB_URL = "https://plis-bb.de/plisproject/inspire/index.php/geoserver/bebauungsplaene_rechtswirksam_wfs/wfs"
 # Dienste mit XPlanung-Objekten (siehe xplan.py)
-XPLAN = {"HB": "https://hb.xplanungsplattform.de/xplansyn-wfs/services/xplansynwfs"}
+XPLAN = {"HB": "https://hb.xplanungsplattform.de/xplansyn-wfs/services/xplansynwfs",
+         "SH": "https://service.gdi-sh.de/WFS_SH_PLANUNG"}
 EBENEN = {
     "BE": {"festgesetzt": "bplan:b_bp_fs", "im_verfahren": "bplan:a_bp_iv", "ausser_kraft": "bplan:c_bp_ak"},
     "BB": {"festgesetzt": "bebauungsplaene_rechtswirksam_wfs:bp_rechtswirksam_flaechen"},
@@ -38,6 +39,7 @@ QUELLENANGABE = {
     "HE": bplan_he.QUELLENANGABE,
     "HH": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), Bebauungspläne, dl-de/by-2.0",
     "HB": "Freie Hansestadt Bremen, Die Senatorin für Bau, Mobilität und Stadtentwicklung, Bebauungspläne Stadt Bremen, CC BY",
+    "SH": "© GDI-SH, Bebauungspläne (XPlanung), dl-de/by-2.0, Daten bearbeitet",
     "SL": bplan_sl.QUELLENANGABE,
     "MV": "Land Mecklenburg-Vorpommern, Bauleitpläne in MV (Bauportal MV), dl-de/by-2.0",
 }
@@ -57,15 +59,16 @@ SPALTEN = {
              nullif(a->>'inkrafttretensdatum', '')::date, a->'gemeinde'->0->>'gemeindename',
              a->>'rechtsstand_text', a->>'link'""",
     "HB": """coalesce(a->>'name', a->>'nummer'), CASE a->>'planArtWert' WHEN 'OertlicheBauvorschrift' THEN 'Örtliche Bauvorschrift'
-                  WHEN 'EntwicklungsSatzung' THEN 'Entwicklungssatzung'
-                  ELSE ltrim(regexp_replace(a->>'planArtWert', '\\s*BPlan$', ' Bebauungsplan')) END,
+                  WHEN 'EntwicklungsSatzung' THEN 'Entwicklungssatzung' WHEN 'AussenbereichsSatzung' THEN 'Außenbereichssatzung'
+                  WHEN 'VorhabenUndErschliessungsplan' THEN 'Vorhaben- und Erschließungsplan'
+                  ELSE ltrim(regexp_replace(CASE WHEN a->>'planArtWert' LIKE '[%' THEN 'BPlan' ELSE a->>'planArtWert' END, '\\s*BPlan$', ' Bebauungsplan')) END,
              nullif(a->>'inkrafttretensDatum', '')::date,
              'Bremen', a->>'beschreibung', a->>'_dokument'""",
     "SL": """a->>'_name', CASE a->>'art' WHEN '6_1_QualifizierterBPlan' THEN 'Qualifizierter Bebauungsplan'
                   WHEN '6_2_VorhabenbezogenerBPlan' THEN 'Vorhabenbezogener Bebauungsplan'
                   WHEN '6_3_EinfacherBPlan' THEN 'Einfacher Bebauungsplan' WHEN '6_Bebauungsplan' THEN 'Bebauungsplan'
-                  WHEN '7_InnenbereichsSatzung' THEN 'Innenbereichssatzung'
-                  WHEN 'SonstigesPlanwerkStaedtebaurecht' THEN 'Sonstiges Planwerk' WHEN 'ErgaenzungsSatzung' THEN 'Ergänzungssatzung'
+                  WHEN '7_InnenbereichsSatzung' THEN 'Innenbereichssatzung' WHEN '8_AussenbereichsSatzung' THEN 'Außenbereichssatzung'
+                  WHEN '9_2_SonstigesPlanwerkStaedtebaurecht' THEN 'Sonstiges Planwerk' WHEN '7_3_ErgaenzungsSatzung' THEN 'Ergänzungssatzung'
                   ELSE replace(regexp_replace(a->>'art', '^[0-9_]+', ''), 'sSatzung', 'ssatzung') END,
              NULL::date, a->>'_gemeinde', a->>'nummer', a->>'_dokument'""",
     # Gemeinde: aus dem Dienst, sonst aus dem Flurstück unter dem Planmittelpunkt
@@ -74,6 +77,17 @@ SPALTEN = {
                                         AND ST_Intersects(f.geom, ST_PointOnSurface(t.geom)) LIMIT 1)),
              a->>'_nutzungsrecht', a->>'_url'""",
 }
+
+
+# Schleswig-Holstein wie Bremen, die Gemeinde steht als „[Gemeindeschlüssel: 01058081|Gemeinde: Holzbunge]“ am Plan
+# und die Plannummer fehlt meist im Namen
+SPALTEN["SH"] = (
+    SPALTEN["HB"]
+    .replace("'Bremen'", "regexp_replace(substring(a->>'gemeinde' FROM 'Gemeinde: *([^]|]+)'), '^(Stadt|Gemeinde) ', '')")
+    .replace("coalesce(a->>'name', a->>'nummer')",
+             "CASE WHEN strpos(a->>'name', a->>'nummer') > 0 THEN a->>'name' "
+             "ELSE concat_ws(' ', 'Nr. ' || (a->>'nummer'), a->>'name') END")
+)
 
 
 @dataclass
@@ -104,6 +118,8 @@ def _xplan_stand(a: dict) -> str:
         r = int(a.get("rechtsstand") or 4000)
     except ValueError:
         return "festgesetzt"
+    if r == 3000 and (a.get("inkrafttretensDatum") or "9999") <= date.today().isoformat():
+        return "festgesetzt"  # Schleswig-Holstein: oft „Satzung“, obwohl ein Datum des Inkrafttretens eingetragen ist
     return "im_verfahren" if r < 4000 else "festgesetzt" if r < 5000 else "ausser_kraft"
 
 

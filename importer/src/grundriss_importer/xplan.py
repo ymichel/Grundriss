@@ -1,4 +1,4 @@
-"""Bebauungspläne aus XPlanung-Diensten (deegree, „XPlanSyn“): Bremen.
+"""Bebauungspläne aus XPlanung-Diensten (deegree, „XPlanSyn“): Bremen, Schleswig-Holstein.
 
 Solche Dienste liefern die Pläne (BP_Plan) und, wo ein Plan vollständig digital vorliegt, die Baugebiete
 (BP_BaugebietsTeilFlaeche) mit GRZ, GFZ und Art der Nutzung. Die Werte gelten je Baugebiet, nicht für den
