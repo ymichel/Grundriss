@@ -15,13 +15,13 @@ export type Art = keyof typeof ARTEN;
 export type Aktion = "laden" | "aktualisieren" | "neuladen" | "entfernen";
 
 // Welche Pipeline es je Land gibt (entspricht den erlaubten Ländern im Importer)
-const VEREINFACHT = ["HE", "NW", "NI", "SN", "MV", "RP", "ST", "TH", "HH", "HB"];
+const VEREINFACHT = ["HE", "NW", "NI", "SN", "MV", "RP", "ST", "TH", "HH", "HB", "SL"];
 export function pipelines(land: string): Art[] {
   const arten: Art[] = [];
   if (["BE", "BB", ...VEREINFACHT].includes(land)) arten.push("alkis_flurstuecke", "adressen");
   if (["BE", "BB", "HE", "HB", "HH", "MV", "NI", "NW", "ST", "TH"].includes(land)) arten.push("boris");
-  if (["BE", "BB", "HB", "HE", "HH", "NW", "NI", "MV", "SN", "RP", "ST", "TH"].includes(land)) arten.push("lod2");
-  if (["BE", "BB", "HB", "HE", "HH", "MV"].includes(land)) arten.push("bplan");
+  if (["BE", "BB", "HB", "HE", "HH", "NW", "NI", "MV", "SN", "RP", "SL", "ST", "TH"].includes(land)) arten.push("lod2");
+  if (["BE", "BB", "HB", "HE", "HH", "MV", "SL"].includes(land)) arten.push("bplan");
   return arten;
 }
 

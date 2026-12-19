@@ -27,7 +27,7 @@ import zipfile
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
@@ -35,7 +35,7 @@ import httpx
 import psycopg
 
 from .db import partition
-from .wfs import USER_AGENT
+from .wfs import USER_AGENT, WfsQuelle, anzahl_treffer
 
 QUELLE = "lod2"
 BE_ATOM = "https://gdi.berlin.de/data/a_lod2/atom/0.atom"
@@ -47,6 +47,12 @@ HE_PFAD = "3D-Daten/3D-Gebäudemodelle/3D-Gebäudemodelle LoD2"
 # Bremen: je Stadt ein Paket mit allen Kacheln
 HB_BASIS = "https://gdi2.geo.bremen.de/inspire/download/LoD/data/"
 HB_PAKETE = ("LOD2_CITYGML_HB.zip", "LOD2_CITYGML_BHV.zip")
+# Saarland: INSPIRE-WFS mit allen Gebäuden (bu-core3d wie Sachsen-Anhalt, ohne Dachform), dl-de/by-2.0. Geladen wird
+# seitenweise, jede Seite gilt als Kachel. Der Dienst braucht rund 50 ms je Gebäude, größere Seiten sind nicht schneller.
+# Nur in EPSG:5555 (UTM32 mit Höhe) kommen Rechtswert, Hochwert und Höhe in Metern.
+SL_WFS = "https://geoportal.saarland.de/gdi-sl/inspirewfs_Gebaeude_3D_LoD2"
+SL_SEITE = 500
+SL_NEU_NACH_TAGEN = 30  # der Dienst nennt keinen Datenstand: so lange gilt ein Abruf mit gleicher Gesamtzahl als aktuell
 HH_CKAN = "https://suche.transparenz.hamburg.de/api/3/action/package_search"
 # Nordrhein-Westfalen: rund 35.000 GML-Kacheln (zusammen etwa 220 GB unkomprimiert) bei OpenGeodata.NRW,
 # dl-de/zero-2.0. Gespeichert wird jede Kachel gzip-komprimiert (etwa ein Zehntel).
@@ -62,6 +68,7 @@ SN_DAV = "https://geocloud.landesvermessung.sachsen.de/public.php/dav/files/AyJq
 # ohne Dachform, Funktion und Höhenangaben: Grundriss, Boden- und Firsthöhe werden aus dem Körper abgeleitet.
 ST_BASIS = "https://geodatenportal.sachsen-anhalt.de/arcgisinspire/rest/directories/web/INSPIRE_ALKIS/ALKIS_LOD2_BU/"
 GML32 = "{http://www.opengis.net/gml/3.2}"
+WFS_MEMBER = "{http://www.opengis.net/wfs/2.0}member"
 BU3D = "{http://inspire.ec.europa.eu/schemas/bu-core3d/4.0}"
 BUBASE = "{http://inspire.ec.europa.eu/schemas/bu-base/4.0}"
 # Rheinland-Pfalz: Massen-Download des LVermGeo, Metalink-Datei mit allen GML-Kacheln (2 × 2 km, UTM32),
@@ -74,8 +81,9 @@ MV_ATOM = "https://www.geodaten-mv.de/dienste/gebaeude_atom?type=dataset&id=8397
 # Stand und Größe kommen deshalb aus den Kopfzeilen der Dateien selbst.
 TH_UEBERSICHT = "https://opengeodata.thueringen.de/gaialight-th/_apps/dladownload/_ajax/overview.php"
 TH_BASIS = "https://opengeodata.thueringen.de/3dgebaeude/LoD2/"
-SRID = {"HB": 25832, "TH": 25832, "BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832, "NI": 25832, "MV": 25833, "SN": 25833, "RP": 25832, "ST": 25832}
+SRID = {"HB": 25832, "SL": 25832, "TH": 25832, "BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832, "NI": 25832, "MV": 25833, "SN": 25833, "RP": 25832, "ST": 25832}
 QUELLENANGABE = {
+    "SL": f"© GeoBasis DE/LVGL-SL ({date.today().year}), dl-de/by-2-0, www.lvgl.saarland.de, 3D-Gebäudemodell LoD2 (INSPIRE, ohne Gebäudefunktion und Dachform: GRZ zählt alle Gebäude als Hauptanlagen)",
     "TH": "© GDI-Th, Landesamt für Bodenmanagement und Geoinformation Thüringen, 3D-Gebäudemodell LoD2, CC BY 4.0",
     "BE": "Geoportal Berlin / 3D-Gebäudemodelle LoD2, dl-de/zero-2.0",
     "BB": "GeoBasis-DE/LGB, dl-de/by-2.0 (www.govdata.de/dl-de/by-2-0)",
@@ -152,6 +160,8 @@ def kachelliste(client: httpx.Client, land: str) -> dict[str, dict]:
         return _hh_paket(client)
     if land == "HB":
         return _hb_pakete(client)
+    if land == "SL":
+        return _sl_seiten(client)
     if land == "NW":
         r = client.get(NW_BASIS + "index.json")
         r.raise_for_status()
@@ -169,6 +179,26 @@ def kachelliste(client: httpx.Client, land: str) -> dict[str, dict]:
     if not kacheln:
         raise RuntimeError(f"Keine Kacheln unter {BB_LISTE} gefunden (Seitenaufbau geändert?)")
     return kacheln
+
+
+def _sl_seiten(client: httpx.Client) -> dict[str, dict]:
+    q = WfsQuelle(url=SL_WFS, typename="bu-core3d:Building", sort_by=None)
+    gesamt = anzahl_treffer(client, q)
+    heute = date.today().isoformat()
+    return {f"seite_{nr:05d}.gml.gz": {
+                "url": f"{SL_WFS}?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=bu-core3d:Building"
+                       f"&SRSNAME=urn:ogc:def:crs:EPSG::5555&COUNT={SL_SEITE}&STARTINDEX={nr * SL_SEITE}",
+                "stand": heute, "groesse": gesamt, "objekte": min(SL_SEITE, gesamt - nr * SL_SEITE)}
+            for nr in range(-(-gesamt // SL_SEITE))}
+
+
+def sl_stand_uebernehmen(alle: dict[str, dict], index: dict[str, dict]) -> None:
+    """Seiten eines jungen Abrufs mit gleicher Gesamtzahl behalten ihren Stand, gelten also als aktuell."""
+    grenze = (date.today() - timedelta(days=SL_NEU_NACH_TAGEN)).isoformat()
+    for name, k in alle.items():
+        alt = index.get(name)
+        if alt and alt["groesse"] == k["groesse"] and alt["stand"] > grenze:
+            k["stand"] = alt["stand"]
 
 
 def _sn_kacheln(client: httpx.Client) -> dict[str, dict]:
@@ -303,7 +333,7 @@ def _he_pakete(client: httpx.Client) -> dict[str, dict]:
     return pakete
 
 
-def _laden(client: httpx.Client, url: str, ziel: Path) -> None:
+def _laden(client: httpx.Client, url: str, ziel: Path, objekte: int | None = None) -> None:
     for versuch in range(1, 6):
         try:
             tmp = ziel.with_suffix(".tmp")
@@ -315,6 +345,10 @@ def _laden(client: httpx.Client, url: str, ziel: Path) -> None:
                     f.write(block)
             if not gml:
                 zipfile.ZipFile(tmp).testzip()
+            if objekte is not None:  # WFS-Seite: ein Fehlerbericht kommt auch mit Status 200
+                n = len(re.findall(rb"<wfs:member[\s>]", gzip.decompress(tmp.read_bytes())))
+                if n != objekte:
+                    raise httpx.HTTPError(f"{n} statt {objekte} Gebäude erhalten")
             tmp.rename(ziel)
             return
         except (httpx.HTTPError, zipfile.BadZipFile) as fehler:
@@ -337,6 +371,8 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
     index = json.loads(index_datei.read_text()) if index_datei.exists() else {}
     with httpx.Client(timeout=300, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
         alle = kachelliste(client, land)
+        if land == "SL":
+            sl_stand_uebernehmen(alle, index)
         auswahl = dict(sorted(alle.items())[:limit]) if limit else alle
         zu_laden = []
         for name, k in auswahl.items():
@@ -353,11 +389,11 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
 
         def eine(paar: tuple[str, dict]) -> str:
             name, k = paar
-            _laden(client, k["url"], spiegel / name)
+            _laden(client, k["url"], spiegel / name, k.get("objekte"))
             return name
 
         # viele kleine Kacheln (NW, NI): mehr parallele Abrufe, sonst bremst die Latenz je Datei
-        with ThreadPoolExecutor(max_workers=2 if land == "HE" else 16 if land in ("NW", "NI", "RP") else 6) as pool:
+        with ThreadPoolExecutor(max_workers=2 if land == "HE" else 16 if land in ("NW", "NI", "RP") else 4 if land == "SL" else 6) as pool:
             try:
                 for i, name in enumerate(pool.map(eine, zu_laden), 1):
                     index[name] = auswahl[name]
@@ -371,7 +407,7 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
                 raise
     _index_schreiben(index_datei, index)
     meta = {
-        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HB": HB_BASIS, "HH": HH_CKAN, "NW": NW_BASIS, "NI": NI_BUCKET, "MV": MV_ATOM, "SN": SN_DAV, "RP": RP_META4, "ST": ST_BASIS, "TH": TH_BASIS}[land],
+        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HB": HB_BASIS, "HH": HH_CKAN, "NW": NW_BASIS, "NI": NI_BUCKET, "MV": MV_ATOM, "SN": SN_DAV, "RP": RP_META4, "SL": SL_WFS, "ST": ST_BASIS, "TH": TH_BASIS}[land],
         "kacheln": sorted(auswahl),
         "stand": max(k["stand"] for k in auswahl.values()),
         "vollstaendig": not limit,
@@ -553,6 +589,11 @@ def gebaeude_lesen(zip_pfad: str) -> list[tuple[str, str, str, str | None]]:
                     if b is not None:
                         zeilen.append(_gebaeude(b, Path(zip_pfad).name[:-7]))
                     el.clear()
+                elif el.tag == WFS_MEMBER:  # Saarland
+                    b = el.find(BU3D + "Building")
+                    if b is not None:
+                        zeilen.append(_inspire_gebaeude(b, Path(zip_pfad).name[:-7]))
+                    el.clear()
         return zeilen
     if "::" in zip_pfad:
         pfad, name = zip_pfad.split("::", 1)
@@ -643,6 +684,8 @@ def _inspire_gebaeude(b: ET.Element, kachel: str) -> tuple[str, str, str, str | 
     gid = b.get(GML32 + "id")
     if gid and gid.startswith("DEST_DEST"):
         gid = gid[5:]  # wie in den übrigen Ländern: DEST… statt DEST_DEST…
+    if gid and gid.startswith("Building_DESL"):
+        gid = gid[9:]
     return gid, kachel, json.dumps(attr, ensure_ascii=False, sort_keys=True), (_wkt(polygone) if polygone else None)
 
 

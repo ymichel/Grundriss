@@ -7,13 +7,14 @@ nur in den Planurkunden; maschinenlesbare XPlanung-Daten gibt es für BE und BB 
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 import psycopg
 
-from . import bplan_he, wfs, xplan
+from . import bplan_he, bplan_sl, wfs, xplan
 from .wfs import WfsQuelle
 
 QUELLE = "bplan"
@@ -30,13 +31,14 @@ EBENEN = {
     # Mecklenburg-Vorpommern: landesweiter Dienst des Bauportals MV, alle Verfahrensstände in einer Ebene
     "MV": {"festgesetzt": "sm:B_Plan_wfs"},
 }
-URL = {"BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE, "HH": HH_URL, "MV": MV_URL, **XPLAN}
+URL = {"BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE, "HH": HH_URL, "MV": MV_URL, "SL": bplan_sl.UEBERSICHT, **XPLAN}
 QUELLENANGABE = {
     "BE": "Geoportal Berlin / Bebauungspläne, dl-de/zero-2.0",
     "BB": "Gemeinsame Landesplanungsabteilung Berlin-Brandenburg / PLIS, rechtswirksame Bebauungspläne, dl-de/by-2.0",
     "HE": bplan_he.QUELLENANGABE,
     "HH": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), Bebauungspläne, dl-de/by-2.0",
     "HB": "Freie Hansestadt Bremen, Die Senatorin für Bau, Mobilität und Stadtentwicklung, Bebauungspläne Stadt Bremen, CC BY",
+    "SL": bplan_sl.QUELLENANGABE,
     "MV": "Land Mecklenburg-Vorpommern, Bauleitpläne in MV (Bauportal MV), dl-de/by-2.0",
 }
 
@@ -59,6 +61,13 @@ SPALTEN = {
                   ELSE ltrim(regexp_replace(a->>'planArtWert', '\\s*BPlan$', ' Bebauungsplan')) END,
              nullif(a->>'inkrafttretensDatum', '')::date,
              'Bremen', a->>'beschreibung', a->>'_dokument'""",
+    "SL": """a->>'_name', CASE a->>'art' WHEN '6_1_QualifizierterBPlan' THEN 'Qualifizierter Bebauungsplan'
+                  WHEN '6_2_VorhabenbezogenerBPlan' THEN 'Vorhabenbezogener Bebauungsplan'
+                  WHEN '6_3_EinfacherBPlan' THEN 'Einfacher Bebauungsplan' WHEN '6_Bebauungsplan' THEN 'Bebauungsplan'
+                  WHEN '7_InnenbereichsSatzung' THEN 'Innenbereichssatzung'
+                  WHEN 'SonstigesPlanwerkStaedtebaurecht' THEN 'Sonstiges Planwerk' WHEN 'ErgaenzungsSatzung' THEN 'Ergänzungssatzung'
+                  ELSE replace(regexp_replace(a->>'art', '^[0-9_]+', ''), 'sSatzung', 'ssatzung') END,
+             NULL::date, a->>'_gemeinde', a->>'nummer', a->>'_dokument'""",
     # Gemeinde: aus dem Dienst, sonst aus dem Flurstück unter dem Planmittelpunkt
     "HE": """a->>'_name', a->>'_typ', (a->>'_datum')::date,
              coalesce(a->>'_gemeinde', (SELECT f.gemeinde FROM alkis.flurstueck_aktuell f WHERE f.land = 'HE'
@@ -98,19 +107,21 @@ def _xplan_stand(a: dict) -> str:
     return "im_verfahren" if r < 4000 else "festgesetzt" if r < 5000 else "ausser_kraft"
 
 
-def _he_staging(conn: psycopg.Connection, basis: Path) -> None:
-    meta = json.loads((basis / "meta.json").read_text(encoding="utf-8"))
+def _gml_staging(conn: psycopg.Connection, land: str, zeilen: Iterable[tuple[str, dict, str]]) -> None:
     with conn.cursor() as cur:
         cur.execute("TRUNCATE staging.bplan")
         with cur.copy("COPY staging.bplan (land, plan_id, attribute, gml) FROM STDIN") as cp:
-            for plan_id, attr, gml in bplan_he.features_lesen(basis, meta):
-                cp.write_row(("HE", plan_id, json.dumps(attr, ensure_ascii=False, sort_keys=True), gml))
+            for plan_id, attr, gml in zeilen:
+                cp.write_row((land, plan_id, json.dumps(attr, ensure_ascii=False, sort_keys=True), gml))
     conn.commit()
 
 
 def herunterladen(basis: Path, land: str) -> None:
     if land == "HE":
         bplan_he.herunterladen(basis)
+        return
+    if land == "SL":
+        bplan_sl.herunterladen(basis)
         return
     if land in XPLAN:
         xplan.herunterladen(XPLAN[land], basis)
@@ -131,7 +142,11 @@ def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum:
     if nur_download:
         return None
     if land == "HE":
-        _he_staging(conn, basis)
+        meta = json.loads((basis / "meta.json").read_text(encoding="utf-8"))
+        _gml_staging(conn, land, bplan_he.features_lesen(basis, meta))
+        return _abgleichen(conn, land, abrufdatum, basis)
+    if land == "SL":
+        _gml_staging(conn, land, bplan_sl.features_lesen(basis))
         return _abgleichen(conn, land, abrufdatum, basis)
     if land in XPLAN:
         xplan.staging_laden(conn, land, basis, _xplan_stand)

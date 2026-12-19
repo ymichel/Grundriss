@@ -17,6 +17,8 @@ export const LUFTBILDER: Record<string, Dienst> = {
   NI: { url: "https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms", layer: "ni_dop20", anbieter: "LGLN", quelle: "LGLN (2026), CC BY 4.0" },
   NW: { url: "https://www.wms.nrw.de/geobasis/wms_nw_dop", layer: "nw_dop_rgb", anbieter: "Geobasis NRW", quelle: "Geobasis NRW, dl-de/zero-2.0" },
   RP: { url: "https://geo4.service24.rlp.de/wms/rp_dop20.fcgi", layer: "rp_dop20", anbieter: "LVermGeo", quelle: "©GeoBasis-DE / LVermGeoRP (2026), dl-de/by-2.0, www.lvermgeo.rlp.de" },
+  SL: { url: "https://geoportal.saarland.de/freewms/dop2023", layer: "sl_dop20_rgb", anbieter: "LVGL",
+        quelle: "DOP20 2023, © GeoBasis DE/LVGL-SL, dl-de/by-2.0" },
   SN: { url: "https://geodienste.sachsen.de/wms_geosn_dop-rgb/guest", layer: "sn_dop_020", anbieter: "GeoSN", quelle: "GeoSN, dl-de/by-2.0" },
   ST: { url: "https://www.geodatenportal.sachsen-anhalt.de/wss/service/ST_LVermGeo_DOP_WMS_OpenData/guest", layer: "lsa_lvermgeo_dop20_2",
         anbieter: "LVermGeo", quelle: "© GeoBasis-DE / LVermGeo ST, dl-de/by-2.0" },

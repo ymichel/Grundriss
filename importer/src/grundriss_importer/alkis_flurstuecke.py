@@ -57,11 +57,15 @@ VEREINFACHT = {
            "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV)"),
     "HB": ("https://geodienste.bremen.de/wfs_hduk2958loah3976niun", 25832,
            "Landesamt GeoInformation Bremen, CC BY 4.0, Daten bearbeitet"),
+    "SL": ("https://geoportal.saarland.de/registry/wfs/414", 25832,
+           "© GeoBasis DE/LVGL-SL ({jahr}), dl-de/by-2-0, www.lvgl.saarland.de, Daten bearbeitet"),
 }
-# Bremen liefert dieselben Felder unter einem eigenen Namen
-TYPNAME = {"HB": "app:flurstuecke"}
+# Bremen und das Saarland liefern dieselben Felder unter einem eigenen Namen. Der saarländische Dienst
+# lehnt SORTBY ab, liefert aber fest nach der laufenden Nummer (FID) sortiert.
+TYPNAME = {"HB": "app:flurstuecke", "SL": "ALKIS_ALKIS_WFS_ohne_Eig:Flurstueck"}
+OHNE_SORTIERUNG = {"SL"}
 for _land, (_url, _srid, _) in VEREINFACHT.items():
-    WFS[_land] = WfsQuelle(url=_url, typename=TYPNAME.get(_land, "ave:Flurstueck"), sort_by="oid",
+    WFS[_land] = WfsQuelle(url=_url, typename=TYPNAME.get(_land, "ave:Flurstueck"), sort_by=None if _land in OHNE_SORTIERUNG else "oid",
                            srs=f"urn:ogc:def:crs:EPSG::{_srid}", seitengroesse=10_000, format="gml")
 
 # Koordinatensystem der Rohdaten, falls nicht ETRS89/UTM33 (wird beim Abgleich transformiert)
@@ -134,6 +138,9 @@ for _land, (_, _, _vermerk) in VEREINFACHT.items():
     QUELLENANGABE[_land] = _vermerk.replace("{jahr}", str(date.today().year))
 SPALTEN["HB"] = {**SPALTEN_VEREINFACHT, "gemeinde": "nullif(regexp_replace(p->>'gemeinde', '^Stadtgemeinde ', ''), '')"}
 
+# Saarland: hinter der Hausnummer steht der Schlüssel des Ortsteils ('Ringstraße 11, Ortsteil 0020')
+SPALTEN["SL"] = {**SPALTEN_VEREINFACHT, "lage": "nullif(regexp_replace(p->>'lagebeztxt', ',? *Ortsteil [0-9]+', '', 'g'), '')"}
+
 HASH_SPALTEN = [
     "kennzeichen", "gemarkung_nr", "gemarkung", "flur", "zaehler", "nenner", "gemeinde_nr",
     "gemeinde", "amtliche_flaeche", "entstehung", "zustaendige_stelle", "alkis_beginn", "lage", "nutzung_text", "geom",
@@ -168,6 +175,7 @@ def staging_laden(conn: psycopg.Connection, land: str, ordner: Path) -> int:
                     n += 1
             elif land in WFS:
                 for p, wkb in wfs.gml_lesen(ordner):
+                    p = {k.lower(): w for k, w in p.items()}  # das Saarland schreibt die Feldnamen groß
                     copy.write_row((p["idflurst"], json.dumps(p, ensure_ascii=False), None, wkb))
                     n += 1
             else:
