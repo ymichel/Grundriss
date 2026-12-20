@@ -73,9 +73,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       )).rows[0]?.quellenangabe
     : null;
 
-  // Gibt es für Land bzw. Gemeinde überhaupt B-Plan-Daten? (Hessen: nur Kommunen mit eigenem Dienst)
+  // Gibt es für Land bzw. Gemeinde überhaupt B-Plan-Daten? (Hessen: nur Kommunen mit eigenem Dienst,
+  // Baden-Württemberg: ohne den Regierungsbezirk Stuttgart)
   const bplanGeladen = (await pool.query(
-    `SELECT 1 FROM bplan.plan WHERE land = $1 AND gueltig_bis IS NULL AND ($1 <> 'HE' OR gemeinde = $2) LIMIT 1`,
+    `SELECT 1 FROM bplan.plan WHERE land = $1 AND gueltig_bis IS NULL AND ($1 NOT IN ('HE', 'BW') OR gemeinde = $2) LIMIT 1`,
     [f.land, f.gemeinde],
   )).rowCount! > 0;
 

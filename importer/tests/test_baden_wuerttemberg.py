@@ -1,9 +1,10 @@
 import io
 import zipfile
 
+import httpx
 import pytest
 
-from grundriss_importer import bw_opendata, lod2
+from grundriss_importer import bplan_bw, bw_opendata, lod2
 
 
 def test_paketpfade_aus_kartenkachel():
@@ -36,3 +37,27 @@ def test_hauskoordinaten(tmp_path):
                    "Am \"Rain\";2;a;Ulm;32;1;2\n;7;;Ulm;32;1;2\n")
     assert list(bw_opendata.adressen_lesen(tmp_path)) == [
         ("Eisinger Straße", "13/1", "Kieselbronn", "481743.290", "5420296.300"), ('Am "Rain"', "2a", "Ulm", "1", "2")]
+
+
+AROK = {"UUID": "{A-1}", "bezeich": "Steinfeld ", "ergaenz": "1.Änderung", "arokstatus": 0, "art_t": "qualifiziert", "ars_t": "Achern",
+        "inkraft": "1977-02-07", "inkraft_2": "2003-02-07", "nutzung": "WA,VF", "bearbeiter": "Muster", "bemerk": None}
+
+
+def test_bplan_datum_und_name():
+    kennung, a = bplan_bw.plan(AROK)
+    assert kennung == "A-1" and "bearbeiter" not in a and "UUID" not in a
+    assert (a["_name"], a["_datum"], a["_stand"], a["_inhalt"]) == ("Steinfeld, 1.Änderung", "2003-02-07", "festgesetzt", "WA,VF")
+    _, a = bplan_bw.plan({**AROK, "ergaenz": "0. Erstfassung", "arokstatus": 2, "inkraft": "9999-01-01", "inkraft_2": "1899-12-30"})
+    assert (a["_name"], a["_datum"], a["_stand"]) == ("Steinfeld", None, "im_verfahren")
+
+
+def test_bplan_fehlender_bezirk_wird_abgelehnt(tmp_path, monkeypatch):
+    inhalt = io.BytesIO()
+    with zipfile.ZipFile(inhalt, "w") as z:
+        z.writestr("a.gml", "<wfs:member>")
+        z.writestr("b.gml", "<wfs:member>")
+    client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, content=inhalt.getvalue())))
+    monkeypatch.setattr(bplan_bw.httpx, "stream", lambda m, url, **kw: client.stream(m, url))
+    with pytest.raises(RuntimeError, match="2 von 3"):
+        bplan_bw.herunterladen(tmp_path)
+    assert not (tmp_path / "arok_bpl.zip").exists()

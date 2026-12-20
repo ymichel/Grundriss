@@ -560,7 +560,7 @@ export default function Karte() {
             ) : (
               daten.bplan_geladen
                 ? <p className="hinweis">Kein Bebauungsplan bekannt. Ohne Plan gilt meist § 34 BauGB (Einfügen in die Umgebung).</p>
-                : <p className="hinweis">Für diese Gemeinde liegen keine B-Plan-Daten vor (Land noch nicht eingebaut oder die Kommune bietet keinen Dienst an). Ob ein Plan gilt, ist deshalb offen.</p>
+                : <p className="hinweis">Für diese Gemeinde liegen keine B-Plan-Daten vor (Land noch nicht eingebaut oder keine offenen Daten für diese Gemeinde). Ob ein Plan gilt, ist deshalb offen.</p>
             )}
             {daten.plaene.some((p) => p.stand === "festgesetzt" && p.grz == null) && (
               <p className="klein">Für dieses Flurstück liegt keine zulässige GRZ in maschinenlesbarer Form vor. Sie steht in der Planurkunde.</p>

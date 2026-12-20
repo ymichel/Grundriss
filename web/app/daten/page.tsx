@@ -165,6 +165,7 @@ const ZELLE: Record<string, string> = {
   "SH:boris": "nicht offen: nur Ansicht, Weitergabe genehmigungs- und kostenpflichtig",
   "SL:boris": "nicht offen: nur Ansicht im Geoportal",
   "BW:boris": "kein Download: BORIS-BW nur zur Ansicht",
+  "BW:bplan": "Regierungsbezirke Freiburg, Karlsruhe und Tübingen; für den Bezirk Stuttgart keine offenen Daten",
   "HB:bplan": "nur Stadt Bremen",
   "BY:bplan": "nur München, Memmingen und die Landkreise Regensburg, Amberg-Sulzbach und Cham; landesweit live als Karte (DiPlanPortal)",
   "SH:bplan": "nur Pläne, die als XPlanung vorliegen",

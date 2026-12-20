@@ -14,7 +14,7 @@ from pathlib import Path
 
 import psycopg
 
-from . import bplan_by, bplan_he, bplan_sl, wfs, xplan
+from . import bplan_bw, bplan_by, bplan_he, bplan_sl, wfs, xplan
 from .wfs import WfsQuelle
 
 QUELLE = "bplan"
@@ -32,8 +32,9 @@ EBENEN = {
     # Mecklenburg-Vorpommern: landesweiter Dienst des Bauportals MV, alle Verfahrensstände in einer Ebene
     "MV": {"festgesetzt": "sm:B_Plan_wfs"},
 }
-URL = {"BY": bplan_by.UEBERSICHT, "BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE, "HH": HH_URL, "MV": MV_URL, "SL": bplan_sl.UEBERSICHT, **XPLAN}
+URL = {"BW": bplan_bw.URL, "BY": bplan_by.UEBERSICHT, "BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE, "HH": HH_URL, "MV": MV_URL, "SL": bplan_sl.UEBERSICHT, **XPLAN}
 QUELLENANGABE = {
+    "BW": bplan_bw.QUELLENANGABE,
     "BY": bplan_by.QUELLENANGABE,
     "BE": "Geoportal Berlin / Bebauungspläne, dl-de/zero-2.0",
     "BB": "Gemeinsame Landesplanungsabteilung Berlin-Brandenburg / PLIS, rechtswirksame Bebauungspläne, dl-de/by-2.0",
@@ -46,7 +47,10 @@ QUELLENANGABE = {
 }
 
 # Felder je Land -> (name, art, festgesetzt_am, gemeinde, inhalt, dokument_url) als SQL über a = attribute
+# Eigene Leser, die Geometrien als GeoJSON mit Koordinatensystem liefern
+GEOJSON = {"BW": bplan_bw, "BY": bplan_by}
 SPALTEN = {
+    "BW": "a->>'_name', a->>'_art', (a->>'_datum')::date, a->>'_gemeinde', a->>'_inhalt', NULL",
     "BY": "a->>'_name', a->>'_art', (a->>'_datum')::date, a->>'_gemeinde', a->>'_inhalt', a->>'_dokument'",
     "BE": """coalesce(a->>'planname', a->>'planid'), a->>'planartname',
              nullif(a->>'festsg_am', '')::date, a->>'bezirk', a->>'inhalt', nullif(a->>'scan_www', '')""",
@@ -141,8 +145,8 @@ def herunterladen(basis: Path, land: str) -> None:
     if land == "SL":
         bplan_sl.herunterladen(basis)
         return
-    if land == "BY":
-        bplan_by.herunterladen(basis)
+    if land in GEOJSON:
+        GEOJSON[land].herunterladen(basis)
         return
     if land in XPLAN:
         xplan.herunterladen(XPLAN[land], basis)
@@ -169,8 +173,8 @@ def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum:
     if land == "SL":
         _staging(conn, land, bplan_sl.features_lesen(basis))
         return _abgleichen(conn, land, abrufdatum, basis)
-    if land == "BY":
-        _staging(conn, land, bplan_by.features_lesen(basis), "geojson")
+    if land in GEOJSON:
+        _staging(conn, land, GEOJSON[land].features_lesen(basis), "geojson")
         return _abgleichen(conn, land, abrufdatum, basis)
     if land in XPLAN:
         xplan.staging_laden(conn, land, basis, _xplan_stand)
@@ -207,7 +211,7 @@ def _abgleichen(conn: psycopg.Connection, land: str, abrufdatum: date, basis: Pa
                 SELECT plan_id, attribute AS a,
                        ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_Force2D(
                            CASE WHEN gml IS NOT NULL THEN bplan.aus_gml(gml)
-                                -- Bayern: Koordinatensystem im GeoJSON, ein Plan kann aus mehreren Flächen bestehen
+                                -- BW und BY: Koordinatensystem im GeoJSON, ein Plan kann aus mehreren Flächen bestehen
                                 WHEN geojson::jsonb ? 'crs' THEN ST_UnaryUnion(ST_MakeValid(ST_Transform(ST_GeomFromGeoJSON(geojson), 25833)))
                                 ELSE ST_SetSRID(ST_GeomFromGeoJSON(geojson), 25833) END)), 3))
                            ::geometry(MultiPolygon, 25833) AS geom
