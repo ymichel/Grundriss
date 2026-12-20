@@ -68,7 +68,7 @@ docker compose pull && docker compose up -d
 
 Beim Start einer neuen Version sichert Grundriss zuerst `config/` nach `config/backups/` und wendet dann die
 Datenbank-Migrationen automatisch an. Ob es eine neuere Version gibt, zeigt die Kopfzeile oben rechts und die Seite
-`/daten` an (Abfrage bei GitHub alle 6 Stunden, abschaltbar mit `GRUNDRISS_UPDATE_PRUEFEN=aus`). Eine bestimmte Version hältst du mit `GRUNDRISS_VERSION=0.1.0` in der `.env` fest.
+`/daten` an (Abfrage bei GitHub alle 6 Stunden, abschaltbar mit `GRUNDRISS_UPDATE_PRUEFEN=aus`). Eine bestimmte Version hältst du mit `GRUNDRISS_VERSION=1.0.0` in der `.env` fest.
 
 **Einmaliger Umbau nach Version 0.1.2:** Flurstücke, Gebäude und Adressen werden beim ersten Start nach Bundesland
 aufgeteilt und dafür einmal umkopiert. Das braucht vorübergehend etwa so viel freien Platz wie die größte dieser
