@@ -18,7 +18,7 @@ from pathlib import Path
 import httpx
 import psycopg
 
-from . import alkis_flurstuecke, boris, bplan, bplan_bw, bplan_by, bplan_rp, bplan_sl, bplan_sn, bw_opendata, lgb_shape, lod2, wfs, xplan
+from . import alkis_flurstuecke, boris, bplan, bplan_bw, bplan_by, bplan_nw, bplan_rp, bplan_sl, bplan_sn, bplan_th, bw_opendata, lgb_shape, lod2, wfs, xplan
 from .wfs import USER_AGENT, WfsQuelle
 
 
@@ -88,7 +88,7 @@ def bodenrichtwerte(client: httpx.Client, land: str, lauf: dict, jahr_lokal: int
             if r.status_code == 200 and "<Name>" in r.text:
                 return Befund("neuer", f"Jahrgang {jahr}", f"Jahrgang {jahr_lokal}", methode)
         return Befund("aktuell", f"Jahrgang {jahr_lokal}", f"Jahrgang {jahr_lokal}", methode)
-    if land in ("HH", "NW", "ST", "TH"):
+    if land in ("HH", "NW", "SN", "ST", "TH"):
         methode = "Gibt es online einen jüngeren Jahrgang?"
         neuester = max(boris.angebotene_jahre(client, land, date.today().year + 1))
         return Befund("neuer" if not jahr_lokal or neuester > jahr_lokal else "aktuell", f"Jahrgang {neuester}",
@@ -137,6 +137,10 @@ def bplaene(client: httpx.Client, land: str, lauf: dict) -> Befund:
         return _anzahl(bplan_rp.anzahl_online(client), (_roh_meta(lauf) or {}).get("anzahl_quelle"))
     if land == "SN":
         return _anzahl(bplan_sn.anzahl_online(client), (_roh_meta(lauf) or {}).get("anzahl_quelle"))
+    if land == "NW":
+        return _anzahl(bplan_nw.anzahl_online(client), (_roh_meta(lauf) or {}).get("anzahl_quelle"))
+    if land == "TH":
+        return _anzahl(_hits(client, bplan_th.URL, bplan_th.TYP), (_roh_meta(lauf) or {}).get("anzahl_quelle"))
     if land == "SL":
         return _anzahl(bplan_sl.anzahl_online(client), (_roh_meta(lauf) or {}).get("anzahl_quelle"))
     ebenen = xplan.EBENEN if land in bplan.XPLAN else bplan.EBENEN[land]

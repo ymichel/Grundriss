@@ -137,7 +137,8 @@ Jeder Importlauf speichert seine Quellenangabe in `meta.import_lauf.quellenangab
 | Schleswig-Holstein | LVermGeo SH (WFS, Abruf je Gemeinde) | – | CC BY 4.0 |
 | Saarland | LVGL (WFS) | – | dl-de/by-2.0 |
 | Baden-Württemberg | LGL (Shape-Pakete je Gemarkung) | – | dl-de/by-2.0 |
-| Sachsen, Rheinland-Pfalz | jeweiliges Landesamt | – | je Land, siehe Quellenvermerk |
+| Sachsen | GeoSN (WFS) | nur Leipzig und Chemnitz | dl-de/by-2.0 |
+| Rheinland-Pfalz | LVermGeo (WFS) | nur live als Karte | dl-de/by-2.0 |
 
 Grundkarte: basemap.de (© GeoBasis-DE / BKG, CC BY 4.0). Luftbilder: live aus den Kartendiensten der Landesvermessungen, Quellen auf der Seite „Daten“. Landesgrenzen: BKG VG250 (dl-de/by-2.0).
 Bayern stellt Flurstücke und Bodenrichtwerte nur kostenpflichtig bereit. Ladbar sind dort die 3D-Gebäude (LDBV, CC BY 4.0, rund 153 GB Download,
@@ -145,7 +146,9 @@ gespeichert rund 10 GB) und die Bebauungspläne von München (dl-de/by-2.0), Mem
 Amberg-Sulzbach und Cham (beide CC BY 4.0). Dazu kommen live als Karte die Flurstücksgrenzen (Parzellarkarte) und die Pläne aus dem DiPlanPortal.
 Statt des Steckbriefs zeigt ein Klick in Bayern die Pläne und Gebäude an dieser Stelle.
 In Baden-Württemberg kommen rund 32.000 Bebauungspläne aus dem Raumordnungskataster (dl-de/by-2.0), ohne GRZ und ohne Planurkunde; für den
-Regierungsbezirk Stuttgart gibt es dort keine.
+Regierungsbezirk Stuttgart gibt es dort keine. Die Stadt Stuttgart liefert ihre rund 3.300 Pläne selbst (CC BY 4.0), mit Bild der Planzeichnung.
+Nordrhein-Westfalen (rund 73.000 Pläne, dl-de/by-2.0) und Thüringen (rund 6.400, CC BY 4.0) haben landesweite Dienste mit den Plänen der Kommunen,
+die sie dem Land melden, mit Link zur Planurkunde, ohne GRZ.
 In Rheinland-Pfalz kommen rund 14.400 Bebauungspläne von etwa 1.150 Gemeinden aus dem Geoportal des Landes (Planumringe dl-de/by-2.0, mit Link
 zur Planurkunde, ohne GRZ); einige große Städte wie Mainz, Trier und Ludwigshafen melden dort keine. Pläne, deren Kommune nur eine nicht
 kommerzielle Nutzung erlaubt, sind gekennzeichnet.
@@ -205,7 +208,7 @@ Tabelle `alkis.flurstueck`, eine Zeile je Version, Schlüssel ist der ALKIS-Obje
 ## Importer Bodenrichtwerte (BORIS)
 
 ```bash
-grundriss bodenrichtwerte --land BE|BB|HB|HE|HH|MV|NI|NW|ST|TH [--jahre 2025,2026] [--nur-download] [--rohdaten ORDNER]
+grundriss bodenrichtwerte --land BE|BB|HB|HE|HH|MV|NI|NW|SN|ST|TH [--jahre 2025,2026] [--nur-download] [--rohdaten ORDNER]
 ```
 
 | | Berlin | Brandenburg |
@@ -221,11 +224,12 @@ grundriss bodenrichtwerte --land BE|BB|HB|HE|HH|MV|NI|NW|ST|TH [--jahre 2025,202
 | Hamburg | WFS mit allen Jahrgängen, je Zone ein Wert je Gebäudeart | ab 2022 jährlich | dl-de/by-2.0 |
 | Mecklenburg-Vorpommern | WFS, je Nutzungsart eine Ebene, ohne Zonennummern | aktueller Stichtag | CC BY 4.0 |
 | Nordrhein-Westfalen | ZIP mit Shapefile je Jahrgang (je 150 bis 220 MB) | ab 2011 jährlich | dl-de/zero-2.0 |
+| Sachsen | nur Leipzig (WFS) und Chemnitz (ArcGIS-Dienst), je Jahrgang eine Ebene | ab 2020, Jahrgänge beider Städte | dl-de/by-2.0 |
 | Sachsen-Anhalt | ZIP mit CSV je Stichtag | ab 2016 alle zwei Jahre | dl-de/by-2.0 |
 | Thüringen | WFS mit allen Stichtagen | ab 2008 alle zwei Jahre | CC BY 4.0 |
 
-Hamburg, Nordrhein-Westfalen, Sachsen-Anhalt und Thüringen laden ohne `--jahre` nur den neuesten Stichtag.
-Rheinland-Pfalz bietet offen nur die Zonen ohne Werte an, Sachsen nur einen Kartendienst.
+Hamburg, Nordrhein-Westfalen, Sachsen, Sachsen-Anhalt und Thüringen laden ohne `--jahre` nur den neuesten Stichtag.
+Rheinland-Pfalz gibt die Werte nur als Karte frei (dl-de/by-2.0). Sie erscheint live mit den Bodenrichtwertzonen, der Steckbrief verlinkt die Auskunft zur Stelle.
 
 - Tabelle `boris.brw_zone`: eine Zeile je Zone und Stichtag, mit typisierten Spalten (BRW, Entwicklungszustand B/R/E/LF/SF, Nutzung im Klartext, GFZ, …) und allen Originalattributen in `attribute`. Spannen aus Brandenburg (z. B. Fläche 900–1500 m²) stehen als Mittelwert in den Spalten.
 - Historie wie bei den Flurstücken, abgeglichen je Stichtag: `gueltig_von` ist der Abruftag. Wird ein alter Jahrgang nachträglich korrigiert, entsteht eine neue Version.

@@ -13,6 +13,9 @@ const DIPLAN_LAYER = "diplan_mirror_bayern_wirksam";
 const RAPIS = "https://rapis.ipm-gis.de/arcgis/services/WMS_BPLAN/MapServer/WMSServer";
 const RAPIS_LAYER = "1,3,4"; // Geltungsbereiche in Planung und in Kraft, Satzungsbereiche
 
+const BRW_RP = "https://geo5.service24.rlp.de/wms/RLP_VBORISFREE2026.fcgi"; // je Stichtag ein eigener Dienst
+const BRW_RP_LAYER = "RLP_1";
+
 export const LIVEKARTEN = {
   parzellen: {
     land: "BY", titel: "Parzellarkarte", bounds: BAYERN, ab: 15, // der Dienst zeichnet erst ab diesem Maßstab
@@ -32,6 +35,12 @@ export const LIVEKARTEN = {
     quelle: "Bebauungspläne Sachsen: Landesdirektion Sachsen, RAPIS",
     hinweis: "Geltungsbereiche aller Kommunen nach Kenntnisstand der Landesdirektion",
   },
+  brwRp: {
+    land: "RP", titel: "Bodenrichtwerte (Karte)", bounds: [6.11, 48.96, 8.51, 50.95] as [number, number, number, number], ab: 13,
+    tiles: wms(BRW_RP, BRW_RP_LAYER),
+    quelle: "© GeoBasis-DE / LVermGeoRP 2026, dl-de/by-2-0, www.lvermgeo.rlp.de",
+    hinweis: "Zonen mit Wert und Nutzung zum 01.01.2026, ohne GFZ und Grundstücksgröße (nur im kostenpflichtigen Dienst)",
+  },
 } as const;
 
 const auskunft = (url: string, layer: string, lon: number, lat: number) => {
@@ -42,6 +51,7 @@ const auskunft = (url: string, layer: string, lon: number, lat: number) => {
     + `&INFO_FORMAT=text/html&CRS=EPSG:3857&WIDTH=101&HEIGHT=101&I=50&J=50&FEATURE_COUNT=10&BBOX=${[x - r, y - r, x + r, y + r].join(",")}`;
 };
 
-// Auskunftsseiten der Kartendienste zu den Plänen an einer Stelle (Name, Stand, Datum)
+// Auskunftsseiten der Kartendienste zu einer Stelle: Pläne mit Name, Stand und Datum bzw. Bodenrichtwert
 export const diplanAuskunft = (lon: number, lat: number) => auskunft(DIPLAN, DIPLAN_LAYER, lon, lat);
 export const rapisAuskunft = (lon: number, lat: number) => auskunft(RAPIS, RAPIS_LAYER, lon, lat);
+export const brwRpAuskunft = (lon: number, lat: number) => auskunft(BRW_RP, BRW_RP_LAYER, lon, lat);

@@ -15,7 +15,7 @@ import struct
 import tempfile
 import zipfile
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -138,6 +138,7 @@ class Stelle:
     lesen: Callable[[list[dict]], Iterator[Plan]]
     hoechstens: int | None = None  # so viele Objekte gibt der Dienst je Abruf her
     format: Callable[[bytes], list[dict]] | None = None  # Leser, wenn die Antwort kein GeoJSON ist
+    seiten: tuple[str, str, int] | None = None  # Parameter für Anzahl und Beginn sowie Größe, wenn der Dienst nur seitenweise liefert
 
 
 def _wfs(typ: str, **mehr: str) -> dict:
@@ -197,6 +198,23 @@ STELLEN = {
 
 
 def _holen(client: httpx.Client, s: Stelle) -> list[dict]:
+    if s.seiten:
+        anzahl, beginn, groesse = s.seiten
+        features, ohne_seiten = [], replace(s, seiten=None, hoechstens=groesse)
+        while True:
+            teil = _abruf(client, replace(ohne_seiten, params={**s.params, anzahl: groesse, beginn: len(features)}), ganz=False)
+            features += teil
+            if len(teil) < groesse:
+                break
+    else:
+        features = _abruf(client, s)
+    features = [f for f in features if f.get("geometry")]
+    if not features:
+        raise RuntimeError("keine Pläne erhalten")
+    return features
+
+
+def _abruf(client: httpx.Client, s: Stelle, ganz: bool = True) -> list[dict]:
     r = client.get(s.url, params=s.params or None)
     r.raise_for_status()
     if s.format:
@@ -205,11 +223,11 @@ def _holen(client: httpx.Client, s: Stelle) -> list[dict]:
         d = r.json()
         features = d["features"]
         soll = d.get("numberMatched")
-        if d.get("exceededTransferLimit") or s.hoechstens and len(features) >= s.hoechstens or isinstance(soll, int) and soll != len(features):
+        mehr = d.get("exceededTransferLimit") or (d.get("properties") or {}).get("exceededTransferLimit")
+        voll = s.hoechstens and len(features) >= s.hoechstens
+        # seitenweise darf eine volle Seite weitere Pläne ankündigen, eine kurze nicht
+        if (mehr or voll or isinstance(soll, int) and soll != len(features)) if ganz else mehr and not voll:
             raise RuntimeError(f"nur {len(features)} Pläne erhalten, der Dienst hat mehr")
-    features = [f for f in features if f.get("geometry")]
-    if not features:
-        raise RuntimeError("keine Pläne erhalten")
     return features
 
 

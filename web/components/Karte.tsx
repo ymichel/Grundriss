@@ -1,7 +1,7 @@
 "use client";
 
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from "maplibre-gl";
-import { LIVEKARTEN, rapisAuskunft } from "@/lib/livekarten";
+import { brwRpAuskunft, LIVEKARTEN, rapisAuskunft } from "@/lib/livekarten";
 import { luftbildKachel } from "@/lib/luftbild";
 import Punkt, { type PunktDaten } from "./Punkt";
 import { useEffect, useRef, useState } from "react";
@@ -147,6 +147,10 @@ export default function Karte() {
             type: "raster", tileSize: 512, minzoom: LIVEKARTEN.rapis.ab, maxzoom: 19, bounds: [...LIVEKARTEN.rapis.bounds],
             tiles: [LIVEKARTEN.rapis.tiles], attribution: LIVEKARTEN.rapis.quelle,
           },
+          "brw-rp": {
+            type: "raster", tileSize: 512, minzoom: LIVEKARTEN.brwRp.ab, maxzoom: 19, bounds: [...LIVEKARTEN.brwRp.bounds],
+            tiles: [LIVEKARTEN.brwRp.tiles], attribution: LIVEKARTEN.brwRp.quelle,
+          },
           bplaene: { type: "vector", url: `${MARTIN}/bplaene` },
           flurstuecke: {
             type: "vector", url: `${MARTIN}/flurstuecke`,
@@ -188,6 +192,7 @@ export default function Karte() {
           { id: "parzellen", type: "raster", source: "parzellen", minzoom: LIVEKARTEN.parzellen.ab },
           { id: "diplan", type: "raster", source: "diplan", minzoom: LIVEKARTEN.diplan.ab, layout: { visibility: "none" } },
           { id: "rapis", type: "raster", source: "rapis", minzoom: LIVEKARTEN.rapis.ab, layout: { visibility: "none" } },
+          { id: "brw-rp", type: "raster", source: "brw-rp", minzoom: LIVEKARTEN.brwRp.ab, layout: { visibility: "none" } },
           {
             id: "bplan-flaeche", type: "fill", source: "bplaene", "source-layer": "bplaene", layout: { visibility: "none" },
             paint: { "fill-color": ["match", ["get", "stand"], "festgesetzt", "#7c3aed", "im_verfahren", "#0891b2", "#9ca3af"], "fill-opacity": 0.12 },
@@ -344,7 +349,7 @@ export default function Karte() {
     const map = karte.current;
     if (!map) return;
     const stand: [string[], boolean][] = [
-      [["brw-flaeche", "brw-linie"], brwSichtbar],
+      [["brw-rp", "brw-flaeche", "brw-linie"], brwSichtbar],
       [["abgleich"], abgleichSichtbar],
       [["luftbild"], luftbildSichtbar],
       [["diplan", "rapis", "bplan-flaeche", "bplan-linie"], bplanSichtbar],
@@ -432,6 +437,7 @@ export default function Karte() {
             <div className="legende-balken" />
             <div className="legende-skala"><span>0</span><span>50</span><span>200</span><span>600</span><span>≥ 1.500 €/m²</span></div>
             <div className="klein">Fläche: Farbe nach Wert je m², Linie: Zonengrenze. Werte über 1.500 €/m² haben alle das dunkelste Blau.</div>
+            <div className="klein">Rheinland-Pfalz: rosa Karte des Landes mit den Werten als Text{zoom < LIVEKARTEN.brwRp.ab && ", sichtbar nach weiterem Heranzoomen"}.</div>
           </div>
         )}
         {bplanSichtbar && zoom >= BPLAN_AB && (
@@ -511,6 +517,11 @@ export default function Karte() {
                 )}
                 <p className="klein">Grob: Fläche × Bodenrichtwert, ohne Umrechnung nach GFZ oder Tiefe.</p>
               </>
+            ) : f.land === "RP" ? (
+              <p className="hinweis">Die Werte gibt das Land nur als Karte frei, deshalb wird hier nichts gerechnet.{" "}
+                <a href={brwRpAuskunft(f.lon, f.lat)} target="_blank" rel="noreferrer">Bodenrichtwert an dieser Stelle</a></p>
+            ) : f.land === "SN" ? (
+              <p className="hinweis">Kein Bodenrichtwert gefunden. Offene Werte gibt es in Sachsen nur für Leipzig und Chemnitz.</p>
             ) : (
               <p className="hinweis">Kein Bodenrichtwert gefunden.</p>
             )}

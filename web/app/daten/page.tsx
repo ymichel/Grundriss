@@ -160,12 +160,12 @@ FROM meta.bestand b LEFT JOIN lauf l USING (quelle, land)`;
 const KEIN_BPLAN_DIENST = "kein landesweiter Dienst, nur einzelne Kommunen";
 const ZELLE: Record<string, string> = {
   "BY:alkis_flurstuecke": "kostenpflichtig; Grenzen live als Karte (Parzellarkarte)", "BY:boris": "kostenpflichtig", "BY:adressen": "kostenpflichtig",
-  "SN:boris": "kein offener Download, nur Kartendienst",
-  "RP:boris": "offener Dienst nur mit Zonen, ohne Werte",
+  "SN:boris": "nur Leipzig und Chemnitz; für die übrigen Kommunen kein offener Download",
+  "RP:boris": "kein Download mit Werten; live als Karte, auch je Flurstück abrufbar",
   "SH:boris": "nicht offen: nur Ansicht, Weitergabe genehmigungs- und kostenpflichtig",
   "SL:boris": "nicht offen: nur Ansicht im Geoportal",
   "BW:boris": "kein Download: BORIS-BW nur zur Ansicht",
-  "BW:bplan": "Regierungsbezirke Freiburg, Karlsruhe und Tübingen; für den Bezirk Stuttgart keine offenen Daten",
+  "BW:bplan": "Regierungsbezirke Freiburg, Karlsruhe und Tübingen sowie die Stadt Stuttgart; für den übrigen Bezirk Stuttgart keine offenen Daten",
   "HB:bplan": "nur Stadt Bremen",
   "BY:bplan": "nur München, Memmingen und die Landkreise Regensburg, Amberg-Sulzbach und Cham; landesweit live als Karte (DiPlanPortal)",
   "SH:bplan": "nur Pläne, die als XPlanung vorliegen",
@@ -173,12 +173,12 @@ const ZELLE: Record<string, string> = {
   "SN:bplan": "nur Dresden, Chemnitz und Zwickau; landesweit live als Karte (RAPIS)",
   "RP:bplan": "nur Kommunen, die ihre Pläne dem Geoportal des Landes melden; einige große Städte wie Mainz, Trier und Ludwigshafen fehlen",
   "HE:bplan": "nur Kommunen mit eigenem Dienst",
-  "NW:bplan": KEIN_BPLAN_DIENST, "NI:bplan": KEIN_BPLAN_DIENST,
-  "ST:bplan": KEIN_BPLAN_DIENST, "TH:bplan": KEIN_BPLAN_DIENST,
+  "NW:bplan": "nur Kommunen, die ihre Pläne dem Land melden", "TH:bplan": "nur Kommunen, die ihre Pläne dem Land melden",
+  "NI:bplan": KEIN_BPLAN_DIENST, "ST:bplan": KEIN_BPLAN_DIENST,
 };
 // Grundregel: jede Landes-Pipeline sieht alle Datenarten vor. Was es nicht gibt, steht hier
 // ausdrücklich; alles andere ohne Pipeline gilt als „noch nicht eingebaut“.
-const NICHT_OFFEN = new Set(["BY:alkis_flurstuecke", "BY:boris", "BY:adressen", "SH:boris", "SL:boris", "BW:boris", "SN:boris", "RP:boris"]);
+const NICHT_OFFEN = new Set(["BY:alkis_flurstuecke", "BY:boris", "BY:adressen", "SH:boris", "SL:boris", "BW:boris", "RP:boris"]);
 const nochNicht = <><span className="marke-offen">noch nicht eingebaut</span></>;
 
 const zahl = (n: number | string) => Number(n).toLocaleString("de-DE");

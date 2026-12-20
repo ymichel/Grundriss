@@ -14,7 +14,7 @@ from pathlib import Path
 
 import psycopg
 
-from . import bplan_bw, bplan_by, bplan_he, bplan_rp, bplan_sl, bplan_sn, wfs, xplan
+from . import bplan_bw, bplan_by, bplan_he, bplan_nw, bplan_rp, bplan_sl, bplan_sn, bplan_th, wfs, xplan
 from .wfs import WfsQuelle
 
 QUELLE = "bplan"
@@ -32,7 +32,7 @@ EBENEN = {
     # Mecklenburg-Vorpommern: landesweiter Dienst des Bauportals MV, alle Verfahrensstände in einer Ebene
     "MV": {"festgesetzt": "sm:B_Plan_wfs"},
 }
-URL = {"BW": bplan_bw.URL, "BY": bplan_by.UEBERSICHT, "BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE, "HH": HH_URL, "MV": MV_URL, "RP": bplan_rp.URL, "SL": bplan_sl.UEBERSICHT, "SN": bplan_sn.UEBERSICHT, **XPLAN}
+URL = {"BW": bplan_bw.URL, "BY": bplan_by.UEBERSICHT, "BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE, "HH": HH_URL, "MV": MV_URL, "NW": bplan_nw.URL, "RP": bplan_rp.URL, "SL": bplan_sl.UEBERSICHT, "SN": bplan_sn.UEBERSICHT, "TH": bplan_th.URL, **XPLAN}
 QUELLENANGABE = {
     "BW": bplan_bw.QUELLENANGABE,
     "BY": bplan_by.QUELLENANGABE,
@@ -45,14 +45,16 @@ QUELLENANGABE = {
     "RP": bplan_rp.QUELLENANGABE,
     "SL": bplan_sl.QUELLENANGABE,
     "SN": bplan_sn.QUELLENANGABE,
+    "NW": bplan_nw.QUELLENANGABE,
+    "TH": bplan_th.QUELLENANGABE,
     "MV": "Land Mecklenburg-Vorpommern, Bauleitpläne in MV (Bauportal MV), dl-de/by-2.0",
 }
 
 # Felder je Land -> (name, art, festgesetzt_am, gemeinde, inhalt, dokument_url) als SQL über a = attribute
 # Eigene Leser, die Geometrien als GeoJSON mit Koordinatensystem liefern
-GEOJSON = {"BW": bplan_bw, "BY": bplan_by, "RP": bplan_rp, "SN": bplan_sn}
+GEOJSON = {"BW": bplan_bw, "BY": bplan_by, "NW": bplan_nw, "RP": bplan_rp, "SN": bplan_sn, "TH": bplan_th}
 SPALTEN = {
-    "BW": "a->>'_name', a->>'_art', (a->>'_datum')::date, a->>'_gemeinde', a->>'_inhalt', NULL",
+    "BW": "a->>'_name', a->>'_art', (a->>'_datum')::date, a->>'_gemeinde', a->>'_inhalt', a->>'_dokument'",
     "BY": "a->>'_name', a->>'_art', (a->>'_datum')::date, a->>'_gemeinde', a->>'_inhalt', a->>'_dokument'",
     # Gemeinde wie in den Flurstücken geschrieben, sonst aus dem Pfad der Planurkunde
     "RP": """a->>'_name', a->>'_art', (a->>'_datum')::date,
@@ -95,6 +97,8 @@ SPALTEN = {
 # Schleswig-Holstein wie Bremen, die Gemeinde steht als „[Gemeindeschlüssel: 01058081|Gemeinde: Holzbunge]“ am Plan
 # und die Plannummer fehlt meist im Namen
 SPALTEN["SN"] = SPALTEN["BY"]
+for _land in ("NW", "TH"):
+    SPALTEN[_land] = SPALTEN["RP"].replace("'RP'", f"'{_land}'").replace("NULL, a->>'_dokument'", "a->>'_inhalt', a->>'_dokument'")
 SPALTEN["SH"] = (
     SPALTEN["HB"]
     .replace("'Bremen'", "regexp_replace(substring(a->>'gemeinde' FROM 'Gemeinde: *([^]|]+)'), '^(Stadt|Gemeinde) ', '')")
@@ -219,7 +223,7 @@ def _abgleichen(conn: psycopg.Connection, land: str, abrufdatum: date, basis: Pa
                 SELECT plan_id, attribute AS a,
                        ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_Force2D(
                            CASE WHEN gml IS NOT NULL THEN bplan.aus_gml(gml)
-                                -- BW, BY, RP und SN: Koordinatensystem im GeoJSON, ein Plan kann aus mehreren Flächen bestehen
+                                -- Koordinatensystem im GeoJSON, ein Plan kann aus mehreren Flächen bestehen
                                 WHEN geojson::jsonb ? 'crs' THEN ST_UnaryUnion(ST_MakeValid(ST_Transform(ST_GeomFromGeoJSON(geojson), 25833)))
                                 ELSE ST_SetSRID(ST_GeomFromGeoJSON(geojson), 25833) END)), 3))
                            ::geometry(MultiPolygon, 25833) AS geom
