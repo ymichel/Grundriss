@@ -169,6 +169,7 @@ const ZELLE: Record<string, string> = {
   "SL:boris": "nicht offen: nur Ansicht im Geoportal",
   "BW:boris": "kein Download: BORIS-BW nur zur Ansicht",
   "HB:bplan": "nur Stadt Bremen",
+  "BY:bplan": "kein Download: landesweit nur als Karte (DiPlanPortal, Bearbeitung nicht erlaubt); offene Daten nur von einzelnen Kommunen",
   "SH:bplan": "nur Pläne, die als XPlanung vorliegen",
   "SL:bplan": "nur Gemeinden mit eigenem Dienst",
   "HE:bplan": "nur Kommunen mit eigenem Dienst",
