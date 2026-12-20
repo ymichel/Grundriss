@@ -72,6 +72,23 @@ postgres:
         grz_klasse: text
         funktion_text: text
         hoehe: numeric
+    # Bebauungspläne: http://localhost:3100/bplaene/{z}/{x}/{y}
+    bplaene:
+      schema: bplan
+      table: plan_aktuell
+      srid: 25833
+      # feste Grenzen (Deutschland): sonst berechnet Martin sie beim Start, und später geladene Länder fehlen in der Karte
+      bounds: [5.5, 47.0, 15.5, 55.2]
+      geometry_column: geom
+      geometry_type: MULTIPOLYGON
+      id_column: version_id
+      minzoom: 10
+      maxzoom: 22
+      extent: 4096
+      buffer: 64
+      clip_geom: true
+      properties:
+        stand: text
     # GRZ-Abgleich je Flurstück (nur Pläne mit erfasster GRZ): http://localhost:3100/grz_abgleich/{z}/{x}/{y}
     grz_abgleich:
       schema: bplan

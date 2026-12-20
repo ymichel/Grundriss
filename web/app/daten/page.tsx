@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { datenOrdner, pool } from "@/lib/db";
 import { arbeiterSicherstellen, istOffen, liste, type Schritt } from "@/lib/auftraege";
 import { ARTEN as PIPELINE_ARTEN, laeuft as importerLaeuft, onlinePruefen, onlinePruefungLaeuft, pipelines } from "@/lib/pipeline";
+import { LIVEKARTEN } from "@/lib/livekarten";
 import { LUFTBILDER } from "@/lib/luftbild";
 import Aktualisieren from "./Aktualisieren";
 import Auftraege, { type GruppenAnsicht } from "./Auftraege";
@@ -155,21 +156,17 @@ SELECT b.land, b.quelle, b.anzahl, b.stand_daten, l.stichtag::text AS abruf, l.b
 FROM meta.bestand b LEFT JOIN lauf l USING (quelle, land)`;
 
 
-// Status der Länder ohne Pipeline (Länder mit Pipeline ergeben sich aus lib/pipeline.ts)
-const STATUS: Record<string, { text: string; art: "ok" | "vorbereitet" | "offen" | "kosten" }> = {
-  BY: { text: "kostenpflichtig: Flurstücke nur gegen Gebühr (offen ist nur die Parzellarkarte als Rasterbild ohne Nummern), Bodenrichtwerte kostenpflichtig", art: "kosten" },
-};
 // Hinweise je Land und Datenart, wenn nichts geladen ist
 const KEIN_BPLAN_DIENST = "kein landesweiter Dienst, nur einzelne Kommunen";
 const ZELLE: Record<string, string> = {
-  "BY:alkis_flurstuecke": "kostenpflichtig", "BY:boris": "kostenpflichtig", "BY:adressen": "kostenpflichtig",
+  "BY:alkis_flurstuecke": "kostenpflichtig; Grenzen live als Karte (Parzellarkarte)", "BY:boris": "kostenpflichtig", "BY:adressen": "kostenpflichtig",
   "SN:boris": "kein offener Download, nur Kartendienst",
   "RP:boris": "offener Dienst nur mit Zonen, ohne Werte",
   "SH:boris": "nicht offen: nur Ansicht, Weitergabe genehmigungs- und kostenpflichtig",
   "SL:boris": "nicht offen: nur Ansicht im Geoportal",
   "BW:boris": "kein Download: BORIS-BW nur zur Ansicht",
   "HB:bplan": "nur Stadt Bremen",
-  "BY:bplan": "kein Download: landesweit nur als Karte (DiPlanPortal, Bearbeitung nicht erlaubt); offene Daten nur von einzelnen Kommunen",
+  "BY:bplan": "nur München, Memmingen und die Landkreise Regensburg, Amberg-Sulzbach und Cham; landesweit live als Karte (DiPlanPortal)",
   "SH:bplan": "nur Pläne, die als XPlanung vorliegen",
   "SL:bplan": "nur Gemeinden mit eigenem Dienst",
   "HE:bplan": "nur Kommunen mit eigenem Dienst",
@@ -260,7 +257,7 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
   const status = (k: string) =>
     hatWas(k) ? (pipelines(k).every((a) => zelle.has(`${k}:${a}`)) ? "geladen" : "teilweise geladen")
       : offenesLand.has(k) || [...laufend.keys()].some((x) => x.startsWith(k + ":") && neueste.get(k) === undefined) ? "wird geladen"
-      : pipelines(k).length > 0 ? "Pipeline vorhanden, nicht geladen" : STATUS[k]?.text ?? "–";
+      : pipelines(k).length > 0 ? "Pipeline vorhanden, nicht geladen" : "–";
   const alle = [...laender.rows].sort((a, b) => geladen(a.kuerzel) - geladen(b.kuerzel) || a.name.localeCompare(b.name, "de"));
 
   return (
@@ -311,7 +308,7 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
         ].filter(({ titel }) => (titel === "Geladen") === (ansicht === "geladen")).map(({ titel, gruppe }) => (
           <tbody key={titel} className={titel === "Geladen" ? "gruppe-geladen" : "gruppe-offen"}>
           {gruppe.map((l) => (
-            <tr key={l.kuerzel} className={"status-" + (hatDaten(l.kuerzel) ? "ok" : pipelines(l.kuerzel).length > 0 ? "vorbereitet" : STATUS[l.kuerzel]?.art ?? "offen")}>
+            <tr key={l.kuerzel} className={"status-" + (hatDaten(l.kuerzel) ? "ok" : pipelines(l.kuerzel).length > 0 ? "vorbereitet" : "offen")}>
               <th>
                 {l.name}
                 {pipelines(l.kuerzel).length > 0 && (
@@ -370,6 +367,15 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
               <td>{ARTEN.map((a) => zelle.get(`${l.kuerzel}:${a.quelle}`)).filter((z) => z?.quellenangabe)
                 .map((z) => <div key={z!.quelle} className="klein"><strong>{ARTEN.find((a) => a.quelle === z!.quelle)?.titel}:</strong> {z!.quellenangabe}</div>)}</td>
             </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h3>Karten live</h3>
+      <table className="quellen">
+        <tbody>
+          {Object.values(LIVEKARTEN).map((k) => (
+            <tr key={k.titel}><th>{landName.get(k.land)}, {k.titel}</th><td className="klein">{k.quelle} ({k.hinweis})</td></tr>
           ))}
         </tbody>
       </table>

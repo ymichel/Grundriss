@@ -18,7 +18,8 @@ html, body { margin: 0; height: 100%; font-family: -apple-system, BlinkMacSystem
 .zone.inaktiv { color: #8a97a5; }
 .quellen { margin-top: 26px; font-size: 11px; color: #6b7a89; line-height: 1.5; }
 
-.ebenen { position: absolute; top: 58px; left: 10px; z-index: 2; background: white; border-radius: 6px;
+.kartenspalte { position: absolute; top: 58px; left: 10px; z-index: 2; display: grid; gap: 8px; justify-items: start; }
+.ebenen { background: white; border-radius: 6px;
           padding: 8px 10px; font-size: 13px; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
 .ebenen label { display: block; cursor: pointer; }
 .zoomhinweis { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); z-index: 2;
@@ -26,7 +27,7 @@ html, body { margin: 0; height: 100%; font-family: -apple-system, BlinkMacSystem
 
 @media print {
   .app { display: block; height: auto; }
-  .karte, .ebenen { display: none; }
+  .karte { display: none; }
   .leiste { border: 0; }
 }
 
@@ -71,7 +72,7 @@ html, body { margin: 0; height: 100%; font-family: -apple-system, BlinkMacSystem
                 position: relative; z-index: 1; margin-bottom: -1px; }
 .tabs + .bestand { margin-top: 0; border-top: 1px solid #c2c7cd; }
 
-.legende { position: absolute; left: 10px; top: 118px; z-index: 2; background: rgba(255,255,255,.95); padding: 8px 10px;
+.legende { background: rgba(255,255,255,.95); padding: 8px 10px;
            border-radius: 4px; box-shadow: 0 1px 4px rgba(0,0,0,.25); width: 250px; font-size: 12px; }
 .legende-balken { height: 14px; margin: 5px 0 2px; border: 1px solid #08306b33;
   background: linear-gradient(to right, #f7fbff 0%, #c6dbef 25%, #6baed6 50%, #2171b5 75%, #08306b 100%); }
@@ -95,6 +96,11 @@ table.alternativen td:last-child { text-align: right; white-space: nowrap; }
 .legende-laender .geladen { background: white; border: 2px solid #1d4ed8; }
 .legende-laender .ladbar { background: #f3f4f6; }
 .legende-laender .ohne { background: #c9cdd3; }
+.legende-laender .teilweise { background: white; border: 2px dashed #1d4ed8; }
+.legende .plan { display: inline-block; width: 12px; height: 10px; vertical-align: -1px; margin: 0 3px 0 4px; border: 2px solid #9ca3af; }
+.legende .plan.festgesetzt { border-color: #7c3aed; }
+.legende .plan.verfahren { border-color: #0891b2; }
+.legende .plan.diplan { border-color: #ff0; background: #ddd; }
 .legende-laender .kosten { background: repeating-linear-gradient(45deg, #c9cdd3 0 3px, #b91c1c 3px 4px); }
 .online { display: inline-block; border-radius: 3px; padding: 0 5px; border: 1px solid; margin-top: 3px; cursor: help; }
 .online-neuer { color: #8a4b00; background: #fff1dc; border-color: #f2c48a; }

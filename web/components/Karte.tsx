@@ -1,7 +1,9 @@
 "use client";
 
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from "maplibre-gl";
+import { LIVEKARTEN } from "@/lib/livekarten";
 import { luftbildKachel } from "@/lib/luftbild";
+import Punkt, { type PunktDaten } from "./Punkt";
 import { useEffect, useRef, useState } from "react";
 import type { Geometry as GeoJSONGeometry } from "geojson";
 
@@ -61,6 +63,7 @@ const ampel = (ist: number | null | undefined, zul: number | null | undefined) =
 const datum = (d: string | null | undefined) => (d ? new Date(d).toLocaleDateString("de-DE") : "–");
 
 const LUFTBILD_AB = 13;
+const BPLAN_AB = LIVEKARTEN.diplan.ab;
 
 // Adresse ändern, ohne dass der Next-Router davon erfährt: Mit fremdem Zustand würde er die Seite neu
 // abgleichen, und danach kämen weder die Kartenposition (#…) noch die Auswahl in der URL an.
@@ -77,6 +80,8 @@ export default function Karte() {
   const [brwSichtbar, setBrwSichtbar] = useState(false);
   const [abgleichSichtbar, setAbgleichSichtbar] = useState(false);
   const [luftbildSichtbar, setLuftbildSichtbar] = useState(false);
+  const [bplanSichtbar, setBplanSichtbar] = useState(false);
+  const [punkt, setPunkt] = useState<PunktDaten | null>(null);
   const [daten, setDaten] = useState<Steckbrief | null>(null);
   const [laedt, setLaedt] = useState(false);
   const waehlenRef = useRef<(id: string | number, hinzoomen?: boolean) => void>(() => {});
@@ -130,6 +135,15 @@ export default function Karte() {
             tiles: ["luftbild://{z}/{x}/{y}"],
             attribution: 'Luftbilder: Landesvermessungen, <a href="/daten?ansicht=quellen#luftbilder">Quellen je Land</a>',
           },
+          parzellen: {
+            type: "raster", tileSize: 512, minzoom: LIVEKARTEN.parzellen.ab, maxzoom: 19, bounds: [...LIVEKARTEN.parzellen.bounds],
+            tiles: [LIVEKARTEN.parzellen.tiles], attribution: LIVEKARTEN.parzellen.quelle,
+          },
+          diplan: {
+            type: "raster", tileSize: 512, minzoom: LIVEKARTEN.diplan.ab, maxzoom: 19, bounds: [...LIVEKARTEN.diplan.bounds],
+            tiles: [LIVEKARTEN.diplan.tiles], attribution: LIVEKARTEN.diplan.quelle,
+          },
+          bplaene: { type: "vector", url: `${MARTIN}/bplaene` },
           flurstuecke: {
             type: "vector", url: `${MARTIN}/flurstuecke`,
             // Flurstücke, Bodenrichtwerte und Gebäude kommen je Land aus anderer Quelle: Vermerke stehen auf /daten
@@ -150,11 +164,14 @@ export default function Karte() {
           { id: "luftbild", type: "raster", source: "luftbild", minzoom: LUFTBILD_AB, layout: { visibility: "none" } },
           // Nicht geladene Bundesländer verblassen
           // ladbar: hell; offen ohne Pipeline: grau; kostenpflichtig: grau mit roter Schraffur
-          { id: "laender-verblasst", type: "fill", source: "laender", filter: ["!", ["get", "geladen"]],
+          { id: "laender-verblasst", type: "fill", source: "laender", filter: ["all", ["!", ["get", "geladen"]], ["!=", ["get", "zustand"], "teilweise"]],
             paint: {
               "fill-color": ["match", ["get", "zustand"], "ladbar", "#f3f4f6", "#c9cdd3"],
               "fill-opacity": ["interpolate", ["linear"], ["zoom"], 5, 0.9, 9, 0.85, 13, 0.7],
             } },
+          // Pläne und Gebäude geladen, Flurstücke kostenpflichtig: heller Schleier, der beim Heranzoomen verschwindet
+          { id: "laender-teilweise", type: "fill", source: "laender", maxzoom: 13, filter: ["==", ["get", "zustand"], "teilweise"],
+            paint: { "fill-color": "#f3f4f6", "fill-opacity": ["interpolate", ["linear"], ["zoom"], 5, 0.7, 13, 0] } },
           { id: "laender-kosten", type: "fill", source: "laender", filter: ["==", ["get", "zustand"], "kostenpflichtig"],
             paint: { "fill-pattern": "schraffur" } },
           { id: "laender-grenze", type: "line", source: "laender", maxzoom: 12,
@@ -162,6 +179,18 @@ export default function Karte() {
           // geladene Länder zusätzlich mit kräftiger Umrandung
           { id: "laender-geladen-rand", type: "line", source: "laender", maxzoom: 12, filter: ["get", "geladen"],
             paint: { "line-color": "#1d4ed8", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 1.5, 10, 2.5], "line-opacity": 0.8 } },
+          { id: "laender-teilweise-rand", type: "line", source: "laender", maxzoom: 12, filter: ["==", ["get", "zustand"], "teilweise"],
+            paint: { "line-color": "#1d4ed8", "line-width": 1.5, "line-dasharray": [3, 2], "line-opacity": 0.8 } },
+          { id: "parzellen", type: "raster", source: "parzellen", minzoom: LIVEKARTEN.parzellen.ab },
+          { id: "diplan", type: "raster", source: "diplan", minzoom: LIVEKARTEN.diplan.ab, layout: { visibility: "none" } },
+          {
+            id: "bplan-flaeche", type: "fill", source: "bplaene", "source-layer": "bplaene", layout: { visibility: "none" },
+            paint: { "fill-color": ["match", ["get", "stand"], "festgesetzt", "#7c3aed", "im_verfahren", "#0891b2", "#9ca3af"], "fill-opacity": 0.12 },
+          },
+          {
+            id: "bplan-linie", type: "line", source: "bplaene", "source-layer": "bplaene", layout: { visibility: "none" },
+            paint: { "line-color": ["match", ["get", "stand"], "festgesetzt", "#7c3aed", "im_verfahren", "#0891b2", "#9ca3af"], "line-width": 1.2 },
+          },
           {
             id: "brw-flaeche", type: "fill", source: "brw", "source-layer": "brw",
             layout: { visibility: "none" },
@@ -230,6 +259,7 @@ export default function Karte() {
         const r = await fetch(`/api/flurstueck/${id}`);
         if (!r.ok) return;
         const d: Steckbrief = await r.json();
+        setPunkt(null);
         setDaten(d);
         (map.getSource("auswahl") as GeoJSONSource).setData({
           type: "Feature", properties: {}, geometry: d.flurstueck.geometrie,
@@ -267,6 +297,23 @@ export default function Karte() {
       }
       waehlen(id);
     });
+    // Länder ohne offene Flurstücke: Pläne und Gebäude an der angeklickten Stelle
+    map.on("click", async (e) => {
+      if (map.getZoom() < 13 || map.queryRenderedFeatures(e.point, { layers: ["flurstuecke-flaeche"] }).length) return;
+      const r = await fetch(`/api/punkt?lon=${e.lngLat.lng}&lat=${e.lngLat.lat}`);
+      const d: PunktDaten | { land: null } | null = r.ok ? await r.json() : null;
+      if (!d?.land) return;
+      gewaehlt.current = null;
+      setDaten(null);
+      setPunkt(d);
+      (map.getSource("auswahl") as GeoJSONSource).setData({
+        type: "FeatureCollection",
+        features: (d.gebaeude.length ? d.gebaeude : d.plaene.slice(0, 1)).map((g) => ({ type: "Feature", properties: {}, geometry: g.geometrie })),
+      });
+      const url = new URL(window.location.href);
+      url.searchParams.delete("flurstueck");
+      urlSetzen(url);
+    });
     const start = new URLSearchParams(window.location.search).get("flurstueck");
     // nicht auf "load" warten: das kommt erst, wenn alle Kacheln da sind (bei ganz Deutschland dauert das)
     if (start && /^\d+$/.test(start)) map.once("style.load", () => waehlen(start, !ausHash));
@@ -295,6 +342,7 @@ export default function Karte() {
       [["brw-flaeche", "brw-linie"], brwSichtbar],
       [["abgleich"], abgleichSichtbar],
       [["luftbild"], luftbildSichtbar],
+      [["diplan", "bplan-flaeche", "bplan-linie"], bplanSichtbar],
     ];
     try {
       for (const [ids, an] of stand)
@@ -308,7 +356,7 @@ export default function Karte() {
   };
   const ebenenRef = useRef(ebenen);
   ebenenRef.current = ebenen;
-  useEffect(ebenen, [brwSichtbar, abgleichSichtbar, luftbildSichtbar]);
+  useEffect(ebenen, [brwSichtbar, abgleichSichtbar, luftbildSichtbar, bplanSichtbar]);
 
   const grzSpeichern = async (land: string, planId: string, wert: string) => {
     const grz = wert.trim() === "" ? null : Number(wert.replace(",", "."));
@@ -347,9 +395,14 @@ export default function Karte() {
             </ul>
           )}
         </div>
+        <div className="kartenspalte">
         <div className="ebenen">
           <label>
             <input type="checkbox" checked={brwSichtbar} onChange={(e) => setBrwSichtbar(e.target.checked)} /> Bodenrichtwertzonen
+          </label>
+          <label className={zoom < BPLAN_AB ? "aus" : undefined} title={zoom < BPLAN_AB ? "Zum Anzeigen näher heranzoomen" : undefined}>
+            <input type="checkbox" checked={bplanSichtbar} disabled={zoom < BPLAN_AB}
+                   onChange={(e) => setBplanSichtbar(e.target.checked)} /> Bebauungspläne
           </label>
           {/* Luftbilder erst ab Stadtteil-Ebene; die Wahl bleibt beim Herauszoomen erhalten */}
           <label className={zoom < LUFTBILD_AB ? "aus" : undefined}
@@ -364,6 +417,7 @@ export default function Karte() {
             <div><span className="kasten geladen" /> geladen</div>
             <div><span className="kasten ladbar" /> ladbar, noch nicht geladen</div>
             <div><span className="kasten ohne" /> offen, Pipeline fehlt noch</div>
+            <div><span className="kasten teilweise" /> nur Pläne und Gebäude</div>
             <div><span className="kasten kosten" /> kostenpflichtig</div>
           </div>
         </div>
@@ -375,12 +429,23 @@ export default function Karte() {
             <div className="klein">Fläche: Farbe nach Wert je m², Linie: Zonengrenze. Werte über 1.500 €/m² haben alle das dunkelste Blau.</div>
           </div>
         )}
+        {bplanSichtbar && zoom >= BPLAN_AB && (
+          <div className="legende">
+            <div className="klein"><strong>Bebauungspläne</strong></div>
+            <div className="klein"><span className="plan festgesetzt" /> festgesetzt <span className="plan verfahren" /> im Verfahren{" "}
+              <span className="plan ausser" /> außer Kraft</div>
+            <div className="klein">Bayern zusätzlich: <span className="plan diplan" /> rechtskräftig laut DiPlanPortal</div>
+          </div>
+        )}
+        </div>
         {zoom < 14 && <div className="zoomhinweis">Zum Anzeigen der Flurstücke weiter hineinzoomen</div>}
       </div>
 
       <aside className="leiste">
         <h1>Grundstücks-Steckbrief</h1>
-        {!f && <p className="hinweis">Adresse suchen oder ab Zoomstufe 14 auf ein Flurstück in einem geladenen Land (blau umrandet) klicken.</p>}
+        {!f && punkt && <Punkt d={punkt} />}
+        {!f && !punkt && <p className="hinweis">Adresse suchen oder ab Zoomstufe 14 auf ein Flurstück in einem geladenen Land (blau umrandet) klicken. Bei gestrichelt
+          umrandeten Ländern zeigt ein Klick nur Pläne und Gebäude.</p>}
         {laedt && <p className="hinweis">Lade …</p>}
         {f && (
           <>

@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
 import { pool } from "@/lib/db";
+import { OHNE_FLURSTUECKE } from "@/lib/livekarten";
 import { pipelines } from "@/lib/pipeline";
-
-// Länder, deren Daten nicht frei verfügbar sind
-const KOSTENPFLICHTIG = new Set(["BY"]);
 
 export const dynamic = "force-dynamic";
 
@@ -22,14 +20,19 @@ export async function GET() {
         .then((r) => r.rowCount! > 0),
     ),
   );
+  const teilweise = new Set((await pool.query<{ land: string }>(
+    "SELECT DISTINCT land FROM meta.bestand WHERE land = ANY($1) AND quelle IN ('bplan', 'lod2') AND anzahl > 0", [[...OHNE_FLURSTUECKE]],
+  )).rows.map((r) => r.land));
   return NextResponse.json({
     type: "FeatureCollection",
     features: grenzen.rows.map((g, i) => ({
       type: "Feature",
       properties: {
         kuerzel: g.kuerzel, name: g.name, geladen: geladen[i],
-        // geladen | ladbar (Pipeline vorhanden) | ohne_pipeline (offen, noch nicht eingebaut) | kostenpflichtig
-        zustand: geladen[i] ? "geladen" : KOSTENPFLICHTIG.has(g.kuerzel) ? "kostenpflichtig"
+        // geladen | ladbar (Pipeline vorhanden) | ohne_pipeline (offen, noch nicht eingebaut)
+        // | teilweise (Pläne oder Gebäude geladen, Flurstücke kostenpflichtig) | kostenpflichtig
+        zustand: geladen[i] ? "geladen" : teilweise.has(g.kuerzel) ? "teilweise"
+          : OHNE_FLURSTUECKE.has(g.kuerzel) ? "kostenpflichtig"
           : pipelines(g.kuerzel).length > 0 ? "ladbar" : "ohne_pipeline",
       },
       geometry: g.geometrie,

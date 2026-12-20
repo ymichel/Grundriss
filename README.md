@@ -140,7 +140,10 @@ Jeder Importlauf speichert seine Quellenangabe in `meta.import_lauf.quellenangab
 | Sachsen, Rheinland-Pfalz | jeweiliges Landesamt | – | je Land, siehe Quellenvermerk |
 
 Grundkarte: basemap.de (© GeoBasis-DE / BKG, CC BY 4.0). Luftbilder: live aus den Kartendiensten der Landesvermessungen, Quellen auf der Seite „Daten“. Landesgrenzen: BKG VG250 (dl-de/by-2.0).
-Bayern stellt Flurstücke und Bodenrichtwerte nur kostenpflichtig bereit; für Bayern gibt es deshalb nur das Luftbild.
+Bayern stellt Flurstücke und Bodenrichtwerte nur kostenpflichtig bereit. Ladbar sind dort die 3D-Gebäude (LDBV, CC BY 4.0, rund 153 GB Download,
+gespeichert rund 10 GB) und die Bebauungspläne von München (dl-de/by-2.0), Memmingen (CC BY 4.0) und den Landkreisen Regensburg (CC0),
+Amberg-Sulzbach und Cham (beide CC BY 4.0). Dazu kommen live als Karte die Flurstücksgrenzen (Parzellarkarte) und die Pläne aus dem DiPlanPortal.
+Statt des Steckbriefs zeigt ein Klick in Bayern die Pläne und Gebäude an dieser Stelle.
 Bebauungspläne kommen aus kommunalen Diensten; einige davon erlauben nur eine nicht kommerzielle Nutzung,
 Grundriss markiert solche Pläne im Steckbrief.
 Für die Stadt Bremen und Schleswig-Holstein liefern XPlanung-Dienste bei einem Teil der Pläne die GRZ je Baugebiet; sie erscheint dann von selbst im Steckbrief.

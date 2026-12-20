@@ -14,7 +14,7 @@ from pathlib import Path
 
 import psycopg
 
-from . import bplan_he, bplan_sl, wfs, xplan
+from . import bplan_by, bplan_he, bplan_sl, wfs, xplan
 from .wfs import WfsQuelle
 
 QUELLE = "bplan"
@@ -32,8 +32,9 @@ EBENEN = {
     # Mecklenburg-Vorpommern: landesweiter Dienst des Bauportals MV, alle Verfahrensstände in einer Ebene
     "MV": {"festgesetzt": "sm:B_Plan_wfs"},
 }
-URL = {"BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE, "HH": HH_URL, "MV": MV_URL, "SL": bplan_sl.UEBERSICHT, **XPLAN}
+URL = {"BY": bplan_by.UEBERSICHT, "BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE, "HH": HH_URL, "MV": MV_URL, "SL": bplan_sl.UEBERSICHT, **XPLAN}
 QUELLENANGABE = {
+    "BY": bplan_by.QUELLENANGABE,
     "BE": "Geoportal Berlin / Bebauungspläne, dl-de/zero-2.0",
     "BB": "Gemeinsame Landesplanungsabteilung Berlin-Brandenburg / PLIS, rechtswirksame Bebauungspläne, dl-de/by-2.0",
     "HE": bplan_he.QUELLENANGABE,
@@ -46,6 +47,7 @@ QUELLENANGABE = {
 
 # Felder je Land -> (name, art, festgesetzt_am, gemeinde, inhalt, dokument_url) als SQL über a = attribute
 SPALTEN = {
+    "BY": "a->>'_name', a->>'_art', (a->>'_datum')::date, a->>'_gemeinde', a->>'_inhalt', a->>'_dokument'",
     "BE": """coalesce(a->>'planname', a->>'planid'), a->>'planartname',
              nullif(a->>'festsg_am', '')::date, a->>'bezirk', a->>'inhalt', nullif(a->>'scan_www', '')""",
     "BB": """coalesce(a->>'bp_bez', a->>'bp_id'), a->>'bp_t_part',
@@ -123,12 +125,12 @@ def _xplan_stand(a: dict) -> str:
     return "im_verfahren" if r < 4000 else "festgesetzt" if r < 5000 else "ausser_kraft"
 
 
-def _gml_staging(conn: psycopg.Connection, land: str, zeilen: Iterable[tuple[str, dict, str]]) -> None:
+def _staging(conn: psycopg.Connection, land: str, zeilen: Iterable[tuple[str, dict, str]], format: str = "gml") -> None:
     with conn.cursor() as cur:
         cur.execute("TRUNCATE staging.bplan")
-        with cur.copy("COPY staging.bplan (land, plan_id, attribute, gml) FROM STDIN") as cp:
-            for plan_id, attr, gml in zeilen:
-                cp.write_row((land, plan_id, json.dumps(attr, ensure_ascii=False, sort_keys=True), gml))
+        with cur.copy(f"COPY staging.bplan (land, plan_id, attribute, {format}) FROM STDIN") as cp:
+            for plan_id, attr, geometrie in zeilen:
+                cp.write_row((land, plan_id, json.dumps(attr, ensure_ascii=False, sort_keys=True), geometrie))
     conn.commit()
 
 
@@ -138,6 +140,9 @@ def herunterladen(basis: Path, land: str) -> None:
         return
     if land == "SL":
         bplan_sl.herunterladen(basis)
+        return
+    if land == "BY":
+        bplan_by.herunterladen(basis)
         return
     if land in XPLAN:
         xplan.herunterladen(XPLAN[land], basis)
@@ -159,10 +164,13 @@ def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum:
         return None
     if land == "HE":
         meta = json.loads((basis / "meta.json").read_text(encoding="utf-8"))
-        _gml_staging(conn, land, bplan_he.features_lesen(basis, meta))
+        _staging(conn, land, bplan_he.features_lesen(basis, meta))
         return _abgleichen(conn, land, abrufdatum, basis)
     if land == "SL":
-        _gml_staging(conn, land, bplan_sl.features_lesen(basis))
+        _staging(conn, land, bplan_sl.features_lesen(basis))
+        return _abgleichen(conn, land, abrufdatum, basis)
+    if land == "BY":
+        _staging(conn, land, bplan_by.features_lesen(basis), "geojson")
         return _abgleichen(conn, land, abrufdatum, basis)
     if land in XPLAN:
         xplan.staging_laden(conn, land, basis, _xplan_stand)
@@ -199,6 +207,8 @@ def _abgleichen(conn: psycopg.Connection, land: str, abrufdatum: date, basis: Pa
                 SELECT plan_id, attribute AS a,
                        ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_Force2D(
                            CASE WHEN gml IS NOT NULL THEN bplan.aus_gml(gml)
+                                -- Bayern: Koordinatensystem im GeoJSON, ein Plan kann aus mehreren Flächen bestehen
+                                WHEN geojson::jsonb ? 'crs' THEN ST_UnaryUnion(ST_MakeValid(ST_Transform(ST_GeomFromGeoJSON(geojson), 25833)))
                                 ELSE ST_SetSRID(ST_GeomFromGeoJSON(geojson), 25833) END)), 3))
                            ::geometry(MultiPolygon, 25833) AS geom
                 FROM q

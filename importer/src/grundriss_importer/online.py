@@ -18,7 +18,7 @@ from pathlib import Path
 import httpx
 import psycopg
 
-from . import alkis_flurstuecke, boris, bplan, bplan_sl, bw_opendata, lgb_shape, lod2, wfs, xplan
+from . import alkis_flurstuecke, boris, bplan, bplan_by, bplan_sl, bw_opendata, lgb_shape, lod2, wfs, xplan
 from .wfs import USER_AGENT, WfsQuelle
 
 
@@ -112,8 +112,8 @@ def gebaeude(client: httpx.Client, land: str, lauf: dict) -> Befund:
     index_datei = Path(lauf["rohdaten"] or "").parent / "index.json"
     try:
         index = json.loads(index_datei.read_text())
-        if land == "SL":
-            lod2.sl_stand_uebernehmen(online, index)
+        if land in lod2.STAND_UEBERNEHMEN:
+            lod2.STAND_UEBERNEHMEN[land](online, index)
     except (OSError, ValueError):
         return _datum(max(k["stand"] for k in online.values()), str(lauf["stichtag"]), methode)
     geaendert = [n for n, k in online.items() if (k["stand"], k["groesse"]) != tuple((index.get(n) or {}).get(x) for x in ("stand", "groesse"))]
@@ -127,6 +127,8 @@ def gebaeude(client: httpx.Client, land: str, lauf: dict) -> Befund:
 def bplaene(client: httpx.Client, land: str, lauf: dict) -> Befund:
     if land == "HE":
         return Befund("unbekannt", None, None, "rund 400 einzelne Dienste der Kommunen; nur durch neues Laden prüfbar")
+    if land == "BY":
+        return _anzahl(bplan_by.anzahl_online(client), (_roh_meta(lauf) or {}).get("anzahl_quelle"))
     if land == "SL":
         return _anzahl(bplan_sl.anzahl_online(client), (_roh_meta(lauf) or {}).get("anzahl_quelle"))
     ebenen = xplan.EBENEN if land in bplan.XPLAN else bplan.EBENEN[land]

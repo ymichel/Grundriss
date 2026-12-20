@@ -15,6 +15,7 @@ Funktion, Dachform, Höhen. Abgleich über den Hash wie bei den Flurstücken.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import html
 import json
 import os
@@ -81,6 +82,10 @@ BUBASE = "{http://inspire.ec.europa.eu/schemas/bu-base/4.0}"
 # Rheinland-Pfalz: Massen-Download des LVermGeo, Metalink-Datei mit allen GML-Kacheln (2 × 2 km, UTM32),
 # dl-de/by-2.0. Gespeichert gzip-komprimiert wie NW.
 RP_META4 = "https://geobasis-rlp.de/data/geb3dlo/current/meta4/geb3dlo_gml_07.meta4"
+# Bayern: Metalink-Datei des LDBV mit rund 18.300 GML-Kacheln (2 × 2 km, CityGML 1.0, UTM32, zusammen 153 GB), CC BY 4.0.
+# Sie nennt je Kachel Größe und Prüfsumme, aber kein Datum: eine Kachel mit gleicher Prüfsumme behält ihren Stand.
+BY_META4 = "https://geodaten.bayern.de/odd/a/lod2/citygml/meta/metalink/09.meta4"
+METALINK = "{urn:ietf:params:xml:ns:metalink}"
 # Mecklenburg-Vorpommern: ATOM-Feed des LAIV, rund 6.300 ZIPs (je Kachel 2 × 2 km, CityGML 1.0, UTM33), CC BY 4.0
 MV_ATOM = "https://www.geodaten-mv.de/dienste/gebaeude_atom?type=dataset&id=8397b554-5cb9-4274-8be8-c20490d9a6e8"
 # Thüringen: rund 4.300 ZIPs je Kachel 2 × 2 km (CityGML 1.0, UTM32) bei opengeodata.thueringen.de, CC BY 4.0.
@@ -88,8 +93,9 @@ MV_ATOM = "https://www.geodaten-mv.de/dienste/gebaeude_atom?type=dataset&id=8397
 # Stand und Größe kommen deshalb aus den Kopfzeilen der Dateien selbst.
 TH_UEBERSICHT = "https://opengeodata.thueringen.de/gaialight-th/_apps/dladownload/_ajax/overview.php"
 TH_BASIS = "https://opengeodata.thueringen.de/3dgebaeude/LoD2/"
-SRID = {"HB": 25832, "BW": 25832, "SH": 25832, "SL": 25832, "TH": 25832, "BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832, "NI": 25832, "MV": 25833, "SN": 25833, "RP": 25832, "ST": 25832}
+SRID = {"BY": 25832, "HB": 25832, "BW": 25832, "SH": 25832, "SL": 25832, "TH": 25832, "BE": 25833, "BB": 25833, "HE": 25832, "HH": 25832, "NW": 25832, "NI": 25832, "MV": 25833, "SN": 25833, "RP": 25832, "ST": 25832}
 QUELLENANGABE = {
+    "BY": "Datenquelle: Bayerische Vermessungsverwaltung – www.geodaten.bayern.de, CC BY 4.0, 3D-Gebäudemodell LoD2, Daten bearbeitet",
     "BW": "Datenquelle: LGL, www.lgl-bw.de, dl-de/by-2-0, 3D-Gebäudemodell LoD2",
     "SH": "© GeoBasis-DE/LVermGeo SH/CC BY 4.0, 3D-Gebäudemodell LoD2",
     "SL": f"© GeoBasis DE/LVGL-SL ({date.today().year}), dl-de/by-2-0, www.lvgl.saarland.de, 3D-Gebäudemodell LoD2 (INSPIRE, ohne Gebäudefunktion und Dachform: GRZ zählt alle Gebäude als Hauptanlagen)",
@@ -155,6 +161,10 @@ def kachelliste(client: httpx.Client, land: str) -> dict[str, dict]:
         stand = (wurzel.findtext(ns + "published") or date.today().isoformat())[:10]
         return {f.get("name") + ".gz": {"url": f.findtext(ns + "url"), "stand": stand, "groesse": int(f.findtext(ns + "size"))}
                 for f in wurzel.iter(ns + "file") if f.get("name", "").endswith(".gml")}
+    if land == "BY":
+        r = client.get(BY_META4)
+        r.raise_for_status()
+        return by_kacheln(r.content)
     if land == "MV":
         r = client.get(MV_ATOM)
         r.raise_for_status()
@@ -222,6 +232,29 @@ def sl_stand_uebernehmen(alle: dict[str, dict], index: dict[str, dict]) -> None:
         alt = index.get(name)
         if alt and alt["groesse"] == k["groesse"] and alt["stand"] > grenze:
             k["stand"] = alt["stand"]
+
+
+def by_kacheln(metalink: bytes) -> dict[str, dict]:
+    wurzel = ET.fromstring(metalink)
+    stand = wurzel.findtext(METALINK + "published")[:10]
+    # je Kachel sind zwei Server genannt: abwechselnd nutzen
+    kacheln = {f.get("name") + ".gz": {"url": [u.text for u in f.iter(METALINK + "url")][i % 2], "stand": stand, "groesse": int(f.findtext(METALINK + "size")),
+                                       "sha256": f.findtext(METALINK + "hash")}
+               for i, f in enumerate(wurzel.iter(METALINK + "file")) if f.get("name", "").endswith(".gml")}
+    if not kacheln:
+        raise RuntimeError(f"Keine LoD2-Kacheln in {BY_META4} (Aufbau geändert?)")
+    return kacheln
+
+
+def by_stand_uebernehmen(alle: dict[str, dict], index: dict[str, dict]) -> None:
+    """Das Datum gilt für die ganze Liste; unveränderte Kacheln (gleiche Prüfsumme) behalten ihren bisherigen Stand."""
+    for name, k in alle.items():
+        alt = index.get(name)
+        if alt and alt.get("sha256") == k["sha256"]:
+            k["stand"] = alt["stand"]
+
+
+STAND_UEBERNEHMEN = {"SL": sl_stand_uebernehmen, "BY": by_stand_uebernehmen}
 
 
 def _sn_kacheln(client: httpx.Client) -> dict[str, dict]:
@@ -356,7 +389,7 @@ def _he_pakete(client: httpx.Client) -> dict[str, dict]:
     return pakete
 
 
-def _laden(client: httpx.Client, url: str, ziel: Path, objekte: int | None = None) -> None:
+def _laden(client: httpx.Client, url: str, ziel: Path, objekte: int | None = None, sha256: str | None = None) -> None:
     for versuch in range(1, 6):
         try:
             tmp = ziel.with_suffix(".tmp")
@@ -364,12 +397,15 @@ def _laden(client: httpx.Client, url: str, ziel: Path, objekte: int | None = Non
             gml = ziel.name.endswith(".gml.gz")
             with client.stream("GET", url) as r, (gzip.open(tmp, "wb", compresslevel=6) if gml else tmp.open("wb")) as f:
                 r.raise_for_status()
-                anfang = True
+                anfang, summe = True, hashlib.sha256()
                 for block in r.iter_bytes(1 << 20):
                     if anfang and gml and b"CityModel" not in block[:5000] and b"FeatureCollection" not in block[:5000]:
                         raise httpx.HTTPError(f"keine Gebäudedaten: {block[:100]!r}")  # Fehlerseite mit Status 200
                     anfang = False
+                    summe.update(block)
                     f.write(block)
+            if sha256 and summe.hexdigest() != sha256:
+                raise httpx.HTTPError("Prüfsumme stimmt nicht")
             if not gml:
                 zipfile.ZipFile(tmp).testzip()
             if objekte is not None:  # WFS-Seite: ein Fehlerbericht kommt auch mit Status 200
@@ -398,8 +434,8 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
     index = json.loads(index_datei.read_text()) if index_datei.exists() else {}
     with httpx.Client(timeout=300, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
         alle = kachelliste(client, land)
-        if land == "SL":
-            sl_stand_uebernehmen(alle, index)
+        if land in STAND_UEBERNEHMEN:
+            STAND_UEBERNEHMEN[land](alle, index)
         auswahl = dict(sorted(alle.items())[:limit]) if limit else alle
         zu_laden = []
         for name, k in auswahl.items():
@@ -416,11 +452,11 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
 
         def eine(paar: tuple[str, dict]) -> str:
             name, k = paar
-            _laden(client, k["url"], spiegel / name, k.get("objekte"))
+            _laden(client, k["url"], spiegel / name, k.get("objekte"), k.get("sha256"))
             return name
 
         # viele kleine Kacheln (NW, NI): mehr parallele Abrufe, sonst bremst die Latenz je Datei
-        with ThreadPoolExecutor(max_workers=2 if land == "HE" else 16 if land in ("NW", "NI", "RP") else 8 if land == "SH" else bw_opendata.GLEICHZEITIG if land == "BW" else 4 if land == "SL" else 6) as pool:
+        with ThreadPoolExecutor(max_workers=2 if land == "HE" else 16 if land in ("NW", "NI", "RP") else 8 if land == "SH" else 12 if land == "BY" else bw_opendata.GLEICHZEITIG if land == "BW" else 4 if land == "SL" else 6) as pool:
             try:
                 for i, name in enumerate(pool.map(eine, zu_laden), 1):
                     index[name] = auswahl[name]
@@ -434,7 +470,7 @@ def herunterladen(basis: Path, land: str, limit: int | None = None) -> tuple[Pat
                 raise
     _index_schreiben(index_datei, index)
     meta = {
-        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HB": HB_BASIS, "HH": HH_CKAN, "NW": NW_BASIS, "NI": NI_BUCKET, "MV": MV_ATOM, "SN": SN_DAV, "RP": RP_META4, "BW": bw_opendata.BASIS_URL + "/data/lod2/", "SH": SH_LISTE, "SL": SL_WFS, "ST": ST_BASIS, "TH": TH_BASIS}[land],
+        "url": {"BE": BE_ATOM, "BB": BB_LISTE, "HE": HE_REST + HE_PFAD, "HB": HB_BASIS, "HH": HH_CKAN, "NW": NW_BASIS, "NI": NI_BUCKET, "MV": MV_ATOM, "SN": SN_DAV, "RP": RP_META4, "BY": BY_META4, "BW": bw_opendata.BASIS_URL + "/data/lod2/", "SH": SH_LISTE, "SL": SL_WFS, "ST": ST_BASIS, "TH": TH_BASIS}[land],
         "kacheln": sorted(auswahl),
         "stand": max(k["stand"] for k in auswahl.values()),
         "vollstaendig": not limit,

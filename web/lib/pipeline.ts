@@ -20,8 +20,8 @@ export function pipelines(land: string): Art[] {
   const arten: Art[] = [];
   if (["BE", "BB", "BW", ...VEREINFACHT].includes(land)) arten.push("alkis_flurstuecke", "adressen");
   if (["BE", "BB", "HE", "HB", "HH", "MV", "NI", "NW", "ST", "TH"].includes(land)) arten.push("boris");
-  if (["BE", "BB", "BW", "HB", "HE", "HH", "NW", "NI", "MV", "SN", "RP", "SH", "SL", "ST", "TH"].includes(land)) arten.push("lod2");
-  if (["BE", "BB", "HB", "HE", "HH", "MV", "SH", "SL"].includes(land)) arten.push("bplan");
+  if (["BE", "BB", "BW", "BY", "HB", "HE", "HH", "NW", "NI", "MV", "SN", "RP", "SH", "SL", "ST", "TH"].includes(land)) arten.push("lod2");
+  if (["BE", "BB", "BY", "HB", "HE", "HH", "MV", "SH", "SL"].includes(land)) arten.push("bplan");
   return arten;
 }
 

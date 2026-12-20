@@ -39,13 +39,13 @@ def main(argv: list[str] | None = None) -> None:
     ad.add_argument("--land", required=True, choices=alkis_flurstuecke.LAENDER, help="Bundesland")
 
     gb = sub.add_parser("gebaeude", help="3D-Gebäude LoD2 laden und mit der Historie abgleichen")
-    gb.add_argument("--land", required=True, choices=["BE", "BB", "BW", "HB", "HE", "HH", "NW", "NI", "MV", "SN", "RP", "SH", "SL", "ST", "TH"], help="Bundesland")
+    gb.add_argument("--land", required=True, choices=["BE", "BB", "BW", "BY", "HB", "HE", "HH", "NW", "NI", "MV", "SN", "RP", "SH", "SL", "ST", "TH"], help="Bundesland")
     gb.add_argument("--limit", type=int, help="nur die ersten N Kacheln (zum Testen)")
     gb.add_argument("--nur-download", action="store_true", help="nur herunterladen, nicht importieren")
     gb.add_argument("--erzwingen", action="store_true", help="Plausibilitätsprüfungen übergehen")
 
     bp = sub.add_parser("bplaene", help="Bebauungspläne (Geltungsbereiche) laden und abgleichen")
-    bp.add_argument("--land", required=True, choices=["BE", "BB", "HB", "HE", "HH", "MV", "SH", "SL"], help="Bundesland")
+    bp.add_argument("--land", required=True, choices=["BE", "BB", "BY", "HB", "HE", "HH", "MV", "SH", "SL"], help="Bundesland")
 
     en = sub.add_parser("entfernen", help="Alle Daten eines Landes löschen (Flurstücke, Adressen, Bodenrichtwerte)")
     en.add_argument("--land", required=True, help="Bundesland, z. B. HH")
