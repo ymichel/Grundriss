@@ -43,13 +43,18 @@ Version mitbringt. Eigene Änderungen werden nie überschrieben.
 
 ### Einstellungen
 
-- **`.env`** neben der `docker-compose.yml` (Vorlage `.env.example`): Version der Images, Adresse und Port
+- **`.env`** neben der `docker-compose.yml` (Vorlage `.env.example`): Version der Images, Benutzer (`PUID`, `PGID`), Adresse und Port
   (Standard `127.0.0.1:8380`) und der Pfad der Daten (Standard `./data`, z. B. auf ein anderes Laufwerk umbiegen).
 - **`config/grundriss.env`**: alles andere, z. B. wer Daten laden und löschen darf (`GRUNDRISS_AKTIONEN`),
   Zeitzone und Speicher der Datenbank. Nach einer Änderung `docker compose up -d`.
 
 ### Erreichbarkeit und Sicherheit
 
+- Datenbank und App laufen **ohne root** und ohne Sonderrechte, mit dem Benutzer aus `PUID` und `PGID` in der `.env`
+  (Standard 1000:1000). Ihm gehören auch `config/` und `data/`. Trage unter Linux und auf einem NAS deinen eigenen
+  Benutzer ein (`id -u`, `id -g`), dann kannst du die Dateien auch direkt lesen. Nur der Container `init` läuft bei
+  jedem Start kurz als root, setzt den Besitzer der beiden Ordner und beendet sich. Nach einer Änderung der Werte:
+  `docker compose down && docker compose up -d`.
 - Die Weboberfläche lauscht im Container auf allen Adressen, ist also auch über die Container-IP erreichbar.
   Auf dem Host wird der Port standardmäßig nur auf `127.0.0.1` freigegeben.
 - Die Datenbank hat keinen Port nach außen und ist nur für den App-Container erreichbar.
@@ -69,6 +74,18 @@ docker compose pull && docker compose up -d
 Beim Start einer neuen Version sichert Grundriss zuerst `config/` nach `config/backups/` und wendet dann die
 Datenbank-Migrationen automatisch an. Ob es eine neuere Version gibt, zeigt die Kopfzeile oben rechts und die Seite
 `/daten` an (Abfrage bei GitHub alle 6 Stunden, abschaltbar mit `GRUNDRISS_UPDATE_PRUEFEN=aus`). Eine bestimmte Version hältst du mit `GRUNDRISS_VERSION=1.0.0` in der `.env` fest.
+
+**Einmalig beim Wechsel auf Version 1.1.0:** Ab dieser Version laufen die Container ohne root. Dafür brauchst du die neue
+`docker-compose.yml`, und die Datenbank muss einmal ganz angehalten werden, weil ihre Dateien den Besitzer wechseln:
+
+```bash
+docker compose down
+curl -fsSLO https://raw.githubusercontent.com/ymichel/Grundriss/main/docker-compose.yml   # eigene Änderungen vorher sichern
+docker compose pull && docker compose up -d
+```
+
+Läuft die Datenbank dabei noch, bricht `init` mit einem Hinweis ab und ändert nichts. Mit der alten `docker-compose.yml`
+läuft Version 1.1.0 weiter wie bisher als root.
 
 **Einmaliger Umbau nach Version 0.1.2:** Flurstücke, Gebäude und Adressen werden beim ersten Start nach Bundesland
 aufgeteilt und dafür einmal umkopiert. Das braucht vorübergehend etwa so viel freien Platz wie die größte dieser

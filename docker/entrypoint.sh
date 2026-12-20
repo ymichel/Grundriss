@@ -3,6 +3,7 @@
 #
 #   init   legt beim ersten Start ./config mit Standardwerten und einem zufälligen DB-Passwort an.
 #          Bei bestehender Config werden nur fehlende Einstellungen ergänzt, nichts überschrieben.
+#          Danach gehören ./config und ./data dem Benutzer PUID:PGID.
 #   start  (Standard) prüft die Config, wartet auf die Datenbank, sichert bei einem Versionswechsel
 #          die Config, wendet Datenbank-Migrationen an und startet Kachelserver und Weboberfläche.
 #   sonst  führt den Befehl mit geladener Config aus, z. B. `grundriss pruefen --land BE`.
@@ -13,6 +14,38 @@ DEFAULTS=/etc/grundriss/defaults
 VERSION="${GRUNDRISS_VERSION:-dev}"
 
 log() { echo "[grundriss] $*"; }
+
+# Datenbank und App laufen mit PUID:PGID aus .env statt als root. Nur `init` ist dafür kurz root: Es legt die Ordner an
+# und gibt Dateien, die noch jemand anderem gehören (etwa aus Versionen vor 1.1.0), an diesen Benutzer weiter.
+# Ohne PUID (Compose-Datei vor 1.1.0) bleibt alles wie bisher.
+fremd() { find "$@" \( ! -uid "$PUID" -o ! -gid "$PGID" \) -print 2>/dev/null; }
+
+besitzer_setzen() {
+  [ -n "${PUID:-}" ] && [ "$(id -u)" = 0 ] || return 0
+  PGID="${PGID:-$PUID}"
+  case "$PUID:$PGID" in
+    *[!0-9:]*|0*) log "FEHLER: PUID und PGID in .env müssen Zahlen sein, PUID nicht 0 (angegeben: $PUID:$PGID)"; exit 1 ;;
+  esac
+  mkdir -p /data/postgres /data/raw /data/logs
+  # Solange die Datenbank läuft, dürfen ihre Dateien den Besitzer nicht wechseln
+  if [ -n "$(fremd /data/postgres | head -n 1)" ] && datenbank_laeuft; then
+    log "FEHLER: Die Datenbank läuft noch mit den alten Rechten. Es wurde nichts geändert."
+    log "Bitte einmal ganz anhalten und neu starten: docker compose down && docker compose up -d"
+    exit 1
+  fi
+  for ordner in "$CONFIG" /data/postgres /data/raw /data/logs; do
+    [ -n "$(fremd "$ordner" | head -n 1)" ] || continue
+    log "Gebe $ordner an $PUID:$PGID weiter"
+    find "$ordner" \( ! -uid "$PUID" -o ! -gid "$PGID" \) -exec chown -h "$PUID:$PGID" {} + \
+      || log "WARNUNG: Der Besitzer ließ sich nicht überall ändern. Der Benutzer $PUID:$PGID muss in $ordner schreiben dürfen."
+  done
+  # /data selbst: nur der Ordner, nicht was sonst noch darin liegt
+  chown "$PUID:$PGID" /data 2>/dev/null || true
+}
+
+datenbank_laeuft() {
+  python3 -c 'import os, socket; socket.create_connection((os.environ.get("POSTGRES_HOST", "db"), 5432), 3).close()' 2>/dev/null
+}
 
 # Neue Dateien in ./config sollen dem Besitzer des Ordners gehören, nicht root
 besitzer() { stat -c %u:%g "$CONFIG"; }
@@ -128,7 +161,7 @@ starten() {
 }
 
 case "${1:-start}" in
-  init)  config_einrichten; log "Config bereit" ;;
+  init)  config_einrichten; besitzer_setzen; log "Config bereit" ;;
   start) starten ;;
   *)     config_laden; exec "$@" ;;
 esac

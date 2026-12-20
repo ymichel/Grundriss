@@ -54,7 +54,11 @@ RUN chmod +x /usr/local/bin/grundriss-entrypoint \
  # Importer und Web finden secrets.env unter <Repo>/config, wie in der Entwicklung
  && ln -s /config /app/config
 
-ENV GRUNDRISS_DATA_DIR=/data \
+# Der Container läuft mit beliebiger UID: schreibbar sind nur /config, /data, /tmp und dieser Cache
+RUN mkdir -p web/.next/cache && chmod 1777 web/.next/cache
+
+ENV HOME=/tmp \
+    GRUNDRISS_DATA_DIR=/data \
     GRUNDRISS_IMPORTER=grundriss \
     GRUNDRISS_HOST=0.0.0.0 \
     PORT=8380 \
