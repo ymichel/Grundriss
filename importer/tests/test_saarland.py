@@ -47,3 +47,19 @@ def test_junger_abruf_gilt_als_aktuell():
     neu = {n: {"stand": date.today().isoformat(), "groesse": 7} for n in "abc"}
     lod2.sl_stand_uebernehmen(neu, {"a": {"stand": gestern, "groesse": 7}, "b": {"stand": gestern, "groesse": 6}, "c": {"stand": alt, "groesse": 7}})
     assert [neu[n]["stand"] == gestern for n in "abc"] == [True, False, False]
+
+
+def test_gebaeude_aus_getrennten_teilen(tmp_path):
+    gebaeude = GEBAEUDE.replace(b'xmlns:b=', b'xmlns:bb="http://inspire.ec.europa.eu/schemas/bu-base/4.0" xmlns:x="http://www.w3.org/1999/xlink" xmlns:b=')
+    koerper = gebaeude[gebaeude.index(b"<b:geometry3DLoD2>"):gebaeude.index(b"</b:Building>")]
+    verweis = b'<bb:parts x:href="https://dienst/?ID=T1#T1"/><bb:parts x:href="https://dienst/?ID=T2#T2"/>'
+    (tmp_path / "seite_00000.gml.gz").write_bytes(gzip.compress(gebaeude.replace(koerper, verweis)))
+    (tmp_path / "teile_00000.gml.gz").write_bytes(gzip.compress(
+        gebaeude.replace(b"<b:Building ", b"<b:BuildingPart ").replace(b"</b:Building>", b"</b:BuildingPart>")
+        .replace(b"Building_DESLA000X", b"T1")))
+    (zeile,) = lod2.gebaeude_lesen(str(tmp_path / "seite_00000.gml.gz"))
+    (teil,) = lod2.gebaeude_lesen(str(tmp_path / "teile_00000.gml.gz"))
+    (gid, _, attr, wkt), fehlend = lod2.teile_anfuegen(zeile, {teil[0]: json.loads(teil[2])})
+    assert (gid, teil[0], fehlend) == ("DESLA000X", "T1", 1)
+    assert json.loads(attr)["hoehe"] == 6.5 and len(json.loads(attr)["teile"]) == 1
+    assert wkt.startswith("MULTIPOLYGON")

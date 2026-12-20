@@ -154,6 +154,9 @@ def gml_lesen(ordner: Path) -> Iterator[tuple[dict, bytes]]:
     if not dateien:
         raise FileNotFoundError(f"Keine GML-Seiten in {ordner}")
     for nr, datei in enumerate(dateien, 1):
+        with gzip.open(datei) as f:
+            if b'numberReturned="0"' in f.read(5000):  # z. B. ein gemeindefreies Gebiet; GDAL findet dann keine Ebene
+                continue
         meta, _, geometrien, felder = pyogrio.raw.read(f"/vsigzip/{datei}", WRITE_GFS="NO")
         namen = list(meta["fields"])
         for i, wkb in enumerate(geometrien):

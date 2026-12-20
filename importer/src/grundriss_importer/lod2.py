@@ -75,6 +75,7 @@ SN_DAV = "https://geocloud.landesvermessung.sachsen.de/public.php/dav/files/AyJq
 ST_BASIS = "https://geodatenportal.sachsen-anhalt.de/arcgisinspire/rest/directories/web/INSPIRE_ALKIS/ALKIS_LOD2_BU/"
 GML32 = "{http://www.opengis.net/gml/3.2}"
 WFS_MEMBER = "{http://www.opengis.net/wfs/2.0}member"
+XLINK = "{http://www.w3.org/1999/xlink}"
 BU3D = "{http://inspire.ec.europa.eu/schemas/bu-core3d/4.0}"
 BUBASE = "{http://inspire.ec.europa.eu/schemas/bu-base/4.0}"
 # Rheinland-Pfalz: Massen-Download des LVermGeo, Metalink-Datei mit allen GML-Kacheln (2 × 2 km, UTM32),
@@ -200,14 +201,18 @@ def kachelliste(client: httpx.Client, land: str) -> dict[str, dict]:
 
 
 def _sl_seiten(client: httpx.Client) -> dict[str, dict]:
-    q = WfsQuelle(url=SL_WFS, typename="bu-core3d:Building", sort_by=None)
-    gesamt = anzahl_treffer(client, q)
+    """Seiten mit Gebäuden (seite_…) und mit Gebäudeteilen (teile_…). Gebäude aus mehreren Teilen haben im Dienst
+    keine eigene Geometrie, sie verweisen nur auf ihre Teile."""
     heute = date.today().isoformat()
-    return {f"seite_{nr:05d}.gml.gz": {
-                "url": f"{SL_WFS}?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=bu-core3d:Building"
+    seiten = {}
+    for praefix, typ in (("seite", "bu-core3d:Building"), ("teile", "bu-core3d:BuildingPart")):
+        gesamt = anzahl_treffer(client, WfsQuelle(url=SL_WFS, typename=typ, sort_by=None))
+        for nr in range(-(-gesamt // SL_SEITE)):
+            seiten[f"{praefix}_{nr:05d}.gml.gz"] = {
+                "url": f"{SL_WFS}?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES={typ}"
                        f"&SRSNAME=urn:ogc:def:crs:EPSG::5555&COUNT={SL_SEITE}&STARTINDEX={nr * SL_SEITE}",
                 "stand": heute, "groesse": gesamt, "objekte": min(SL_SEITE, gesamt - nr * SL_SEITE)}
-            for nr in range(-(-gesamt // SL_SEITE))}
+    return seiten
 
 
 def sl_stand_uebernehmen(alle: dict[str, dict], index: dict[str, dict]) -> None:
@@ -615,6 +620,10 @@ def gebaeude_lesen(zip_pfad: str) -> list[tuple[str, str, str, str | None]]:
                     b = el.find(BU3D + "Building")
                     if b is not None:
                         zeilen.append(_inspire_gebaeude(b, Path(zip_pfad).name[:-7]))
+                    teil = el.find(BU3D + "BuildingPart")
+                    if teil is not None:
+                        t = _inspire_teil(teil)
+                        zeilen.append((t["id"], Path(zip_pfad).name[:-7], json.dumps(t), None))
                     el.clear()
         return zeilen
     if "::" in zip_pfad:
@@ -681,6 +690,25 @@ def _inspire_teil(el: ET.Element) -> dict:
 def _inspire_gebaeude(b: ET.Element, kachel: str) -> tuple[str, str, str, str | None]:
     haupt = _inspire_teil(b)
     teile = [_inspire_teil(p) for c in b.findall(BUBASE + "parts") for p in c.findall(BU3D + "BuildingPart")]
+    gid = b.get(GML32 + "id")
+    if gid and gid.startswith("DEST_DEST"):
+        gid = gid[5:]  # wie in den übrigen Ländern: DEST… statt DEST_DEST…
+    if gid and gid.startswith("Building_DESL"):
+        gid = gid[9:]
+    verweise = [h.rsplit("#", 1)[1] for c in b.findall(BUBASE + "parts") if "#" in (h := c.get(XLINK + "href", ""))]
+    if verweise:  # die Teile stehen in anderen Dateien: teile_anfuegen setzt das Gebäude beim Laden zusammen
+        return gid, kachel, json.dumps({"_haupt": haupt, "_verweise": verweise}), None
+    return gid, kachel, *_inspire_zusammenfassen(haupt, teile)
+
+
+def teile_anfuegen(zeile: tuple, teile: dict[str, dict]) -> tuple[tuple, int]:
+    """Setzt ein Gebäude mit Verweisen aus seinen Teilen zusammen. Zweiter Wert: Zahl der fehlenden Teile."""
+    attr = json.loads(zeile[2])
+    gefunden = [dict(teile[v]) for v in attr["_verweise"] if v in teile]
+    return (*zeile[:2], *_inspire_zusammenfassen(attr["_haupt"], gefunden)), len(attr["_verweise"]) - len(gefunden)
+
+
+def _inspire_zusammenfassen(haupt: dict, teile: list[dict]) -> tuple[str, str | None]:
     alle = [haupt] + teile
     polygone = [p for t in alle for p in t.pop("_polygone")]
     for t in alle:
@@ -703,12 +731,7 @@ def _inspire_gebaeude(b: ET.Element, kachel: str) -> tuple[str, str, str, str | 
         "nur_volumenkoerper": True,
         "teile": [{k: v for k, v in t.items() if not k.startswith("grundriss_aus")} for t in teile],
     }
-    gid = b.get(GML32 + "id")
-    if gid and gid.startswith("DEST_DEST"):
-        gid = gid[5:]  # wie in den übrigen Ländern: DEST… statt DEST_DEST…
-    if gid and gid.startswith("Building_DESL"):
-        gid = gid[9:]
-    return gid, kachel, json.dumps(attr, ensure_ascii=False, sort_keys=True), (_wkt(polygone) if polygone else None)
+    return json.dumps(attr, ensure_ascii=False, sort_keys=True), (_wkt(polygone) if polygone else None)
 
 
 def _gebaeude(b: ET.Element, kachel: str) -> tuple[str, str, str, str | None]:
@@ -746,20 +769,27 @@ def _gebaeude(b: ET.Element, kachel: str) -> tuple[str, str, str, str | None]:
 # --------------------------------------------------------------------------- Import
 
 def staging_laden(conn: psycopg.Connection, spiegel: Path, kacheln: list[str], arbeiter: int | None = None) -> int:
-    dateien = [a for k in kacheln for a in _aufgaben(str(spiegel / k))]
-    n = 0
+    dateien = [a for k in kacheln if not k.startswith("teile_") for a in _aufgaben(str(spiegel / k))]
+    teil_dateien = [str(spiegel / k) for k in kacheln if k.startswith("teile_")]  # nur Saarland
+    n = fehlend = 0
     with conn.cursor() as cur:
         cur.execute("TRUNCATE staging.lod2")
         with cur.copy("COPY staging.lod2 (gebaeude_id, kachel, attribute, wkt) FROM STDIN") as cp:
             with ProcessPoolExecutor(max_workers=arbeiter or max(2, (os.cpu_count() or 4) - 2)) as pool:
+                teile = {z[0]: json.loads(z[2]) for zeilen in pool.map(gebaeude_lesen, teil_dateien, chunksize=4) for z in zeilen}
+                if teil_dateien:
+                    print(f"  {len(teile)} Gebäudeteile gelesen", flush=True)
                 for i, zeilen in enumerate(pool.map(gebaeude_lesen, dateien, chunksize=1 if arbeiter else 4), 1):
                     for z in zeilen:
+                        if z[3] is None and '"_verweise"' in z[2]:
+                            z, ohne = teile_anfuegen(z, teile)
+                            fehlend += ohne
                         cp.write_row(z)
                     n += len(zeilen)
                     if i % 500 == 0 or arbeiter:
                         print(f"  {i}/{len(dateien)} Kacheln gelesen, {n} Gebäude", flush=True)
     conn.commit()
-    print(f"  {n} Gebäude in staging geladen", flush=True)
+    print(f"  {n} Gebäude in staging geladen" + (f", {fehlend} Gebäudeteile nicht gefunden" if fehlend else ""), flush=True)
     return n
 
 
