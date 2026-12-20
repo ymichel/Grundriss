@@ -91,7 +91,8 @@ export default function Auftraege({ gruppen, vonHand, gesperrt }: { gruppen: Gru
     const fertig = g.schritte.filter((s) => s.status === "fertig").length;
     const jetzt = g.schritte.filter((s) => s.status === "laeuft");
     return (
-      <details key={g.gruppe} className={`auftrag auftrag-${st}`}>
+      // aktive Aufträge sind aufgeklappt; wer einen zuklappt, behält das beim Aktualisieren der Seite
+      <details key={g.gruppe} open={g.schritte.some(offen)} className={`auftrag auftrag-${st}`}>
         <summary>
           <strong>{g.titel}</strong>
           <span className={`marke marke-${st}`}>{STATUS[st]}</span>
