@@ -247,7 +247,7 @@ Die Knöpfe stehen im Landesfeld und gelten immer für alle Datenarten, die es f
 - **Laden** gibt es bei Ländern ohne Daten, für die eine Pipeline existiert.
 - **Aktualisieren** prüft zuerst online, ob es neuere Daten gibt, und zeigt dann eine Liste der Datenarten. Vorausgewählt ist, was neuer ist oder fehlt; was „aktuell“ ist, bleibt aus. Ist keine Änderung erkennbar oder der Stand online nicht prüfbar, wird nur vorausgewählt, was vor mehr als 30 Tagen importiert wurde. Die Auswahl lässt sich vor dem Start ändern. Änderungen werden als neue Version gespeichert, die Historie bleibt. Scheitert eine Datenart, laufen die übrigen weiter (nur die Adressen brauchen die Flurstücke).
 - **Entfernen** löscht alle Daten des Landes samt Historie und Rohdateien und gibt den Plattenplatz frei (Flurstücke, Gebäude und Adressen sind je Land partitioniert und werden nur geleert; die kleinen Tabellen schreibt `VACUUM FULL` neu). Eingetragene GRZ-Werte (`bplan.festsetzung`) bleiben.
-- Unter „Mehr“ steht **Zurücksetzen (Historie wird gelöscht)**: entfernen und neu laden, nur nach Importfehlern oder Strukturänderungen nötig.
+- Unter „Mehr“ steht **Löschen und neu laden (auch Historie)**: entfernt das Land samt Rohdateien und Historie und lädt es danach neu, nur nach Importfehlern oder Strukturänderungen nötig.
 - Jede Aktion fragt vorher nach.
 - Jede Aktion kommt als Auftrag in eine Warteschlange, auch mehrere Länder nacheinander. Die Liste **Aufträge** zeigt je Land eine Zeile mit Fortschritt und aufgeklappt die einzelnen Schritte (je Datenart Download und Import).
   - Es läuft höchstens ein Download und daneben höchstens ein Import oder Entfernen. Scheitert ein Schritt, entfallen nur die Schritte, die ihn brauchen; mit „Neu starten“ geht es dort weiter.

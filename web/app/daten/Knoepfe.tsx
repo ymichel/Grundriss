@@ -6,7 +6,7 @@ import AuswahlDialog from "./AuswahlDialog";
 
 type Aktion = "laden" | "aktualisieren" | "neuladen" | "entfernen";
 const TEXT: Record<Aktion, string> = {
-  laden: "Laden", aktualisieren: "Aktualisieren", entfernen: "Entfernen", neuladen: "Zurücksetzen (Historie wird gelöscht)",
+  laden: "Laden", aktualisieren: "Aktualisieren", entfernen: "Entfernen", neuladen: "Löschen und neu laden (auch Historie)",
 };
 
 // Knöpfe für ein Land; jede Aktion gilt für alle verfügbaren Datenarten und kommt als Auftrag in die Warteschlange
@@ -20,7 +20,7 @@ export default function Knoepfe({ land, landName, arten, aktionen, gesperrt = fa
   const FRAGE: Record<Exclude<Aktion, "aktualisieren">, string> = {
     laden: `${landName} laden?\n\nGeladen wird alles, was es für das Land gibt: ${liste}.\nDas kann je nach Land mehrere Stunden dauern.`,
     entfernen: `${landName} wirklich entfernen?\n\nGelöscht werden alle Daten des Landes samt Historie und die heruntergeladenen Rohdateien. Das lässt sich nicht rückgängig machen; ein späteres Laden lädt alles neu herunter, frühere Stände sind weg.`,
-    neuladen: `${landName} zurücksetzen?\n\nAchtung: Alle Daten, die Rohdateien UND die gesamte Historie (frühere Stände) werden gelöscht und danach neu heruntergeladen und importiert. Frühere Stände lassen sich danach nicht mehr abrufen.\n\nIm Normalfall reicht „Aktualisieren“. Zurücksetzen ist nur nach einem Importfehler oder einer Änderung der Datenstruktur nötig.`,
+    neuladen: `${landName} löschen und neu laden?\n\nAchtung: Alle Daten, die Rohdateien UND die gesamte Historie (frühere Stände) werden gelöscht und danach neu heruntergeladen und importiert. Frühere Stände lassen sich danach nicht mehr abrufen.\n\nIm Normalfall reicht „Aktualisieren“. Löschen und neu laden ist nur nach einem Importfehler oder einer Änderung der Datenstruktur nötig.`,
   };
   const ausloesen = async (aktion: Aktion, nur?: string[]) => {
     if (aktion !== "aktualisieren" && !confirm(FRAGE[aktion])) return;

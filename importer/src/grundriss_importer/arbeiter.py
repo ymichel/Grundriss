@@ -34,7 +34,7 @@ BEFEHLE = {
 def argumente(a: dict) -> list[str]:
     land = a["land"].strip()
     if a["phase"] == "entfernen":
-        # Beim Zurücksetzen wird der Platz gleich wieder gebraucht, deshalb dort ohne --platz
+        # Beim Löschen und Neuladen wird der Platz gleich wieder gebraucht, deshalb dort ohne --platz
         return ["entfernen", "--land", land, "--rohdaten", "--kein-test", "--ja"] + (["--platz"] if a["aktion"] == "entfernen" else [])
     return [BEFEHLE[a["art"]][0], "--land", land, "--datum", a["datum"].isoformat(),
             "--nur-download" if a["phase"] == "download" else "--nur-import"]

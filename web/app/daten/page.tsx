@@ -58,7 +58,7 @@ function schrittStand(s: Schritt): Fortschritt {
   }
   return { prozent: null, phase: s.status === "wartet" || s.status === "pausiert" ? s.status : s.meldung ?? "" };
 }
-const AKTION_TITEL = { laden: "laden", aktualisieren: "aktualisieren", neuladen: "zurücksetzen", entfernen: "entfernen" };
+const AKTION_TITEL = { laden: "laden", aktualisieren: "aktualisieren", neuladen: "löschen und neu laden", entfernen: "entfernen" };
 const PHASE_TITEL = { download: "Download", import: "Import", entfernen: "Entfernen" };
 const schrittTitel = (s: Schritt) =>
   s.phase === "entfernen" ? "Entfernen" : `${ARTEN.find((a) => a.quelle === s.art)?.titel}, ${PHASE_TITEL[s.phase]}`;
