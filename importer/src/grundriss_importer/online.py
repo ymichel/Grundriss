@@ -18,7 +18,7 @@ from pathlib import Path
 import httpx
 import psycopg
 
-from . import alkis_flurstuecke, boris, bplan, bplan_bw, bplan_by, bplan_sl, bw_opendata, lgb_shape, lod2, wfs, xplan
+from . import alkis_flurstuecke, boris, bplan, bplan_bw, bplan_by, bplan_rp, bplan_sl, bw_opendata, lgb_shape, lod2, wfs, xplan
 from .wfs import USER_AGENT, WfsQuelle
 
 
@@ -133,6 +133,8 @@ def bplaene(client: httpx.Client, land: str, lauf: dict) -> Befund:
                       lokal and f"Datei mit {_zahl(lokal)} Byte", "Größe der Datei beim Geoportal Raumordnung")
     if land == "BY":
         return _anzahl(bplan_by.anzahl_online(client), (_roh_meta(lauf) or {}).get("anzahl_quelle"))
+    if land == "RP":
+        return _anzahl(bplan_rp.anzahl_online(client), (_roh_meta(lauf) or {}).get("anzahl_quelle"))
     if land == "SL":
         return _anzahl(bplan_sl.anzahl_online(client), (_roh_meta(lauf) or {}).get("anzahl_quelle"))
     ebenen = xplan.EBENEN if land in bplan.XPLAN else bplan.EBENEN[land]

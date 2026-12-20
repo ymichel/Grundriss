@@ -146,6 +146,9 @@ Amberg-Sulzbach und Cham (beide CC BY 4.0). Dazu kommen live als Karte die Flurs
 Statt des Steckbriefs zeigt ein Klick in Bayern die Pläne und Gebäude an dieser Stelle.
 In Baden-Württemberg kommen rund 32.000 Bebauungspläne aus dem Raumordnungskataster (dl-de/by-2.0), ohne GRZ und ohne Planurkunde; für den
 Regierungsbezirk Stuttgart gibt es dort keine.
+In Rheinland-Pfalz kommen rund 14.400 Bebauungspläne von etwa 1.150 Gemeinden aus dem Geoportal des Landes (Planumringe dl-de/by-2.0, mit Link
+zur Planurkunde, ohne GRZ); einige große Städte wie Mainz, Trier und Ludwigshafen melden dort keine. Pläne, deren Kommune nur eine nicht
+kommerzielle Nutzung erlaubt, sind gekennzeichnet.
 In den übrigen Ländern ohne landesweiten Dienst kommen Bebauungspläne aus kommunalen Diensten; einige davon erlauben nur eine nicht kommerzielle Nutzung,
 Grundriss markiert solche Pläne im Steckbrief.
 Für die Stadt Bremen und Schleswig-Holstein liefern XPlanung-Dienste bei einem Teil der Pläne die GRZ je Baugebiet; sie erscheint dann von selbst im Steckbrief.

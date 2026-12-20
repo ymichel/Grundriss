@@ -170,8 +170,9 @@ const ZELLE: Record<string, string> = {
   "BY:bplan": "nur München, Memmingen und die Landkreise Regensburg, Amberg-Sulzbach und Cham; landesweit live als Karte (DiPlanPortal)",
   "SH:bplan": "nur Pläne, die als XPlanung vorliegen",
   "SL:bplan": "nur Gemeinden mit eigenem Dienst",
+  "RP:bplan": "nur Kommunen, die ihre Pläne dem Geoportal des Landes melden; einige große Städte wie Mainz, Trier und Ludwigshafen fehlen",
   "HE:bplan": "nur Kommunen mit eigenem Dienst",
-  "NW:bplan": KEIN_BPLAN_DIENST, "NI:bplan": KEIN_BPLAN_DIENST, "RP:bplan": KEIN_BPLAN_DIENST,
+  "NW:bplan": KEIN_BPLAN_DIENST, "NI:bplan": KEIN_BPLAN_DIENST,
   "SN:bplan": KEIN_BPLAN_DIENST, "ST:bplan": KEIN_BPLAN_DIENST, "TH:bplan": KEIN_BPLAN_DIENST,
 };
 // Grundregel: jede Landes-Pipeline sieht alle Datenarten vor. Was es nicht gibt, steht hier

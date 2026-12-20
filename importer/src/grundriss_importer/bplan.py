@@ -14,7 +14,7 @@ from pathlib import Path
 
 import psycopg
 
-from . import bplan_bw, bplan_by, bplan_he, bplan_sl, wfs, xplan
+from . import bplan_bw, bplan_by, bplan_he, bplan_rp, bplan_sl, wfs, xplan
 from .wfs import WfsQuelle
 
 QUELLE = "bplan"
@@ -32,7 +32,7 @@ EBENEN = {
     # Mecklenburg-Vorpommern: landesweiter Dienst des Bauportals MV, alle Verfahrensstände in einer Ebene
     "MV": {"festgesetzt": "sm:B_Plan_wfs"},
 }
-URL = {"BW": bplan_bw.URL, "BY": bplan_by.UEBERSICHT, "BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE, "HH": HH_URL, "MV": MV_URL, "SL": bplan_sl.UEBERSICHT, **XPLAN}
+URL = {"BW": bplan_bw.URL, "BY": bplan_by.UEBERSICHT, "BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE, "HH": HH_URL, "MV": MV_URL, "RP": bplan_rp.URL, "SL": bplan_sl.UEBERSICHT, **XPLAN}
 QUELLENANGABE = {
     "BW": bplan_bw.QUELLENANGABE,
     "BY": bplan_by.QUELLENANGABE,
@@ -42,16 +42,22 @@ QUELLENANGABE = {
     "HH": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), Bebauungspläne, dl-de/by-2.0",
     "HB": "Freie Hansestadt Bremen, Die Senatorin für Bau, Mobilität und Stadtentwicklung, Bebauungspläne Stadt Bremen, CC BY",
     "SH": "© GDI-SH, Bebauungspläne (XPlanung), dl-de/by-2.0, Daten bearbeitet",
+    "RP": bplan_rp.QUELLENANGABE,
     "SL": bplan_sl.QUELLENANGABE,
     "MV": "Land Mecklenburg-Vorpommern, Bauleitpläne in MV (Bauportal MV), dl-de/by-2.0",
 }
 
 # Felder je Land -> (name, art, festgesetzt_am, gemeinde, inhalt, dokument_url) als SQL über a = attribute
 # Eigene Leser, die Geometrien als GeoJSON mit Koordinatensystem liefern
-GEOJSON = {"BW": bplan_bw, "BY": bplan_by}
+GEOJSON = {"BW": bplan_bw, "BY": bplan_by, "RP": bplan_rp}
 SPALTEN = {
     "BW": "a->>'_name', a->>'_art', (a->>'_datum')::date, a->>'_gemeinde', a->>'_inhalt', NULL",
     "BY": "a->>'_name', a->>'_art', (a->>'_datum')::date, a->>'_gemeinde', a->>'_inhalt', a->>'_dokument'",
+    # Gemeinde wie in den Flurstücken geschrieben, sonst aus dem Pfad der Planurkunde
+    "RP": """a->>'_name', a->>'_art', (a->>'_datum')::date,
+             coalesce((SELECT f.gemeinde FROM alkis.flurstueck_aktuell f WHERE f.land = 'RP'
+                       AND ST_Intersects(f.geom, ST_PointOnSurface(t.geom)) LIMIT 1), a->>'_gemeinde'),
+             NULL, a->>'_dokument'""",
     "BE": """coalesce(a->>'planname', a->>'planid'), a->>'planartname',
              nullif(a->>'festsg_am', '')::date, a->>'bezirk', a->>'inhalt', nullif(a->>'scan_www', '')""",
     "BB": """coalesce(a->>'bp_bez', a->>'bp_id'), a->>'bp_t_part',
@@ -211,7 +217,7 @@ def _abgleichen(conn: psycopg.Connection, land: str, abrufdatum: date, basis: Pa
                 SELECT plan_id, attribute AS a,
                        ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_Force2D(
                            CASE WHEN gml IS NOT NULL THEN bplan.aus_gml(gml)
-                                -- BW und BY: Koordinatensystem im GeoJSON, ein Plan kann aus mehreren Flächen bestehen
+                                -- BW, BY und RP: Koordinatensystem im GeoJSON, ein Plan kann aus mehreren Flächen bestehen
                                 WHEN geojson::jsonb ? 'crs' THEN ST_UnaryUnion(ST_MakeValid(ST_Transform(ST_GeomFromGeoJSON(geojson), 25833)))
                                 ELSE ST_SetSRID(ST_GeomFromGeoJSON(geojson), 25833) END)), 3))
                            ::geometry(MultiPolygon, 25833) AS geom
