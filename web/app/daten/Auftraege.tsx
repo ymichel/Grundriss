@@ -9,6 +9,7 @@ export type SchrittAnsicht = {
   id: number; titel: string; phase: "download" | "import" | "entfernen"; status: Status; wunsch: "pause" | "abbruch" | null;
   nach: number[]; text: string; prozent: number | null; zeit: string; log: string;
 };
+export type HandlaufAnsicht = { titel: string; text: string; prozent: number | null };
 export type GruppenAnsicht = { gruppe: number; titel: string; neuester: boolean; zeit: string; schritte: SchrittAnsicht[] };
 
 const STATUS: Record<Status, string> = {
@@ -30,7 +31,7 @@ function folgen(schritte: SchrittAnsicht[], id: number): SchrittAnsicht[] {
   return schritte.filter((s) => s.id !== id && weg.has(s.id) && offen(s));
 }
 
-export default function Auftraege({ gruppen, gesperrt }: { gruppen: GruppenAnsicht[]; gesperrt: boolean }) {
+export default function Auftraege({ gruppen, vonHand, gesperrt }: { gruppen: GruppenAnsicht[]; vonHand: HandlaufAnsicht[]; gesperrt: boolean }) {
   const router = useRouter();
   const [beschaeftigt, setBeschaeftigt] = useState(false);
   const senden = async (befehl: Befehl, ziel: { gruppe?: number; id?: number }, frage?: string) => {
@@ -116,11 +117,16 @@ export default function Auftraege({ gruppen, gesperrt }: { gruppen: GruppenAnsic
   };
   const aktive = gruppen.filter((g) => g.schritte.some(offen));
   const beendete = gruppen.filter((g) => !g.schritte.some(offen));
-  if (!gruppen.length) return null;
   return (
     <section className="auftraege">
-      <h2>Aufträge</h2>
-      {aktive.length ? aktive.map(zeile) : <p className="klein">Es läuft und wartet nichts.</p>}
+      {vonHand.map((h) => (
+        <div key={h.titel} className="auftrag auftrag-laeuft von-hand">
+          <strong>{h.titel}</strong><span className="marke marke-laeuft">läuft</span>
+          <Fortschritt text={h.text} prozent={h.prozent} />
+          <span className="klein">von Hand gestartet, hier nur Anzeige</span>
+        </div>
+      ))}
+      {aktive.length ? aktive.map(zeile) : vonHand.length === 0 && <p className="klein">Es läuft und wartet nichts.</p>}
       {beendete.length > 0 && (
         <details className="beendet"><summary className="klein">Zuletzt beendet ({beendete.length})</summary>{beendete.map(zeile)}</details>
       )}
@@ -130,10 +136,14 @@ export default function Auftraege({ gruppen, gesperrt }: { gruppen: GruppenAnsic
 
 function Lauf({ s, kurz = false }: { s: SchrittAnsicht; kurz?: boolean }) {
   const wunsch = s.wunsch === "pause" ? " · wird angehalten" : s.wunsch === "abbruch" ? " · wird abgebrochen" : "";
+  return <Fortschritt text={[!kurz && s.titel, s.text].filter(Boolean).join(", ")} prozent={s.prozent} zusatz={wunsch} />;
+}
+
+function Fortschritt({ text, prozent, zusatz = "" }: { text: string; prozent: number | null; zusatz?: string }) {
   return (
     <span className="lauf">
-      <span className="klein">{[!kurz && s.titel, s.text, s.prozent != null && `${Math.floor(s.prozent)} %`].filter(Boolean).join(", ")}{wunsch}</span>
-      {s.prozent != null && <span className="balken"><span style={{ width: `${s.prozent}%` }} /></span>}
+      <span className="klein">{[text, prozent != null && `${Math.floor(prozent)} %`].filter(Boolean).join(", ")}{zusatz}</span>
+      {prozent != null && <span className="balken"><span style={{ width: `${prozent}%` }} /></span>}
     </span>
   );
 }

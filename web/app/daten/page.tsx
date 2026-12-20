@@ -186,7 +186,8 @@ const zeit = (d: Date | null) =>
   d ? d.toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "–";
 
 export default async function Datenbestand({ searchParams }: { searchParams: Promise<{ ansicht?: string }> }) {
-  const ansicht = (await searchParams).ansicht === "offen" ? "offen" : "geladen";
+  const gewuenscht = (await searchParams).ansicht;
+  const ansicht = gewuenscht === "offen" || gewuenscht === "auftraege" ? gewuenscht : "geladen";
   const [laender, bestand, groesse] = await Promise.all([
     pool.query<{ kuerzel: string; name: string }>("SELECT kuerzel, name FROM meta.land ORDER BY name"),
     pool.query(SQL),
@@ -221,7 +222,11 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
   const neueste = new Map<string, number>();
   for (const [s] of auftraege) neueste.set(s.land, Math.max(s.gruppe, neueste.get(s.land) ?? 0));
   const offenesLand = new Set(auftraege.filter((g) => g.some(istOffen)).map((g) => g[0].land));
-  const laufend = new Map([...vonHand(), ...jeZelle(auftraege, neueste)]);
+  // Logdateien von Aufträgen sehen aus wie die von Hand gestarteter Läufe: was gerade oder eben in der Warteschlange war, zählt nicht
+  const ausAuftrag = new Set(auftraege.flat().filter((s) => s.status === "laeuft" || (s.beendet && Date.now() - s.beendet.getTime() < 6 * 60 * 1000))
+    .map((s) => `${s.land}:${s.art}`));
+  const handlaeufe = new Map(importAktiv ? [...vonHand()].filter(([k]) => !ausAuftrag.has(k)) : []);
+  const laufend = new Map([...handlaeufe, ...jeZelle(auftraege, neueste)]);
   const auftragHier = auftraege.some((g) => g.some((s) => s.status === "laeuft" || s.status === "wartet"));
   const landName = new Map(laender.rows.map((l) => [l.kuerzel, l.name]));
   const gruppen: GruppenAnsicht[] = auftraege.map((g) => ({
@@ -279,7 +284,6 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
       {importAktiv && !auftragHier && <p className="klein hinweis-lauf">
         Ein von Hand gestarteter Import läuft. Neue Aufträge kannst du trotzdem einreihen; ihr Import beginnt, wenn er fertig ist.
       </p>}
-      <Auftraege gruppen={gruppen} gesperrt={!vonHier} />
       <nav className="tabs">
         <Link href="/daten" className={ansicht === "geladen" ? "aktiv" : ""}>
           Geladen ({alle.filter((l) => geladen(l.kuerzel) === 0).length})
@@ -287,8 +291,15 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
         <Link href="/daten?ansicht=offen" className={ansicht === "offen" ? "aktiv" : ""}>
           Nicht geladen ({alle.filter((l) => geladen(l.kuerzel) === 1).length})
         </Link>
+        <Link href="/daten?ansicht=auftraege" className={ansicht === "auftraege" ? "aktiv" : ""}>
+          Aufträge ({offenesLand.size + handlaeufe.size})
+        </Link>
       </nav>
-      <table className="bestand">
+      {ansicht === "auftraege" && <Auftraege gruppen={gruppen} gesperrt={!vonHier} vonHand={[...handlaeufe].map(([k, f]) => {
+        const [land, art] = k.split(":");
+        return { titel: `${landName.get(land)}, ${ARTEN.find((a) => a.quelle === art)?.titel}`, text: f.phase, prozent: f.prozent };
+      })} />}
+      {ansicht !== "auftraege" && <table className="bestand">
         <thead>
           <tr><th>Land</th><th>Status</th>{ARTEN.map((a) => <th key={a.quelle}>{a.titel}</th>)}<th>Luftbilder</th></tr>
         </thead>
@@ -315,6 +326,7 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
                 const z = zelle.get(`${l.kuerzel}:${a.quelle}`);
                 const lauf = laeuft.rows.find((r) => r.quelle === a.quelle);
                 const hinweis = rohHinweis(l.kuerzel, a.quelle, z?.abruf ?? null);
+                const online = onlineMap.get(`${l.kuerzel}:${a.quelle}`); // gilt nur, wenn seitdem nicht neu importiert wurde
                 const f = laufend.get(`${l.kuerzel}:${a.quelle}`);
                 if (!z && f) return <td key={a.quelle}><Balken f={f} /></td>;
                 if (!z) return (
@@ -332,7 +344,7 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
                     {ZELLE[`${l.kuerzel}:${a.quelle}`] && <div className="klein">{ZELLE[`${l.kuerzel}:${a.quelle}`]}</div>}
                     {a.quelle === "alkis_flurstuecke" && z.stand_daten && <div>jüngste Fortführung {datum(z.stand_daten)}</div>}
                     <div className="klein">Stand {datum(z.abruf)} · importiert {zeit(z.beendet)}</div>
-                    <OnlineStand o={onlineMap.get(`${l.kuerzel}:${a.quelle}`)} adressen={a.quelle === "adressen"} />
+                    <OnlineStand o={online && (!z.beendet || online.geprueft > z.beendet) ? online : undefined} adressen={a.quelle === "adressen"} />
                     {f ? <Balken f={f} /> : hinweis && <div className="klein">{hinweis}</div>}
                   </td>
                 );
@@ -343,7 +355,7 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
           ))}
           </tbody>
         ))}
-      </table>
+      </table>}
 
       <h2 id="quellen">Quellen je Land</h2>
       <p className="klein">Die geladenen Daten stammen von den Vermessungsverwaltungen, Gutachterausschüssen und Planungsbehörden
