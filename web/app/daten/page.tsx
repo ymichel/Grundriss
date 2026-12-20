@@ -187,7 +187,7 @@ const zeit = (d: Date | null) =>
 
 export default async function Datenbestand({ searchParams }: { searchParams: Promise<{ ansicht?: string }> }) {
   const gewuenscht = (await searchParams).ansicht;
-  const ansicht = gewuenscht === "offen" || gewuenscht === "auftraege" ? gewuenscht : "geladen";
+  const ansicht = gewuenscht === "offen" || gewuenscht === "auftraege" || gewuenscht === "quellen" ? gewuenscht : "geladen";
   const [laender, bestand, groesse] = await Promise.all([
     pool.query<{ kuerzel: string; name: string }>("SELECT kuerzel, name FROM meta.land ORDER BY name"),
     pool.query(SQL),
@@ -294,12 +294,13 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
         <Link href="/daten?ansicht=auftraege" className={ansicht === "auftraege" ? "aktiv" : ""}>
           Aufträge ({offenesLand.size + handlaeufe.size})
         </Link>
+        <Link href="/daten?ansicht=quellen" className={ansicht === "quellen" ? "aktiv" : ""}>Quellen</Link>
       </nav>
       {ansicht === "auftraege" && <Auftraege gruppen={gruppen} gesperrt={!vonHier} vonHand={[...handlaeufe].map(([k, f]) => {
         const [land, art] = k.split(":");
         return { titel: `${landName.get(land)}, ${ARTEN.find((a) => a.quelle === art)?.titel}`, text: f.phase, prozent: f.prozent };
       })} />}
-      {ansicht !== "auftraege" && <table className="bestand">
+      {(ansicht === "geladen" || ansicht === "offen") && <table className="bestand">
         <thead>
           <tr><th>Land</th><th>Status</th>{ARTEN.map((a) => <th key={a.quelle}>{a.titel}</th>)}<th>Luftbilder</th></tr>
         </thead>
@@ -357,7 +358,7 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
         ))}
       </table>}
 
-      <h2 id="quellen">Quellen je Land</h2>
+      {ansicht === "quellen" && <section className="reiter-inhalt">
       <p className="klein">Die geladenen Daten stammen von den Vermessungsverwaltungen, Gutachterausschüssen und Planungsbehörden
         der Länder. Quellenvermerk und Lizenz je Datenart:</p>
       <table className="quellen">
@@ -380,6 +381,7 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
           ))}
         </tbody>
       </table>
+      </section>}
     </main>
   );
 }

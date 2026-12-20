@@ -128,12 +128,12 @@ export default function Karte() {
           luftbild: {
             type: "raster", tileSize: 256, minzoom: 8, maxzoom: 21, bounds: [5.8, 47.2, 15.1, 55.1],
             tiles: ["luftbild://{z}/{x}/{y}"],
-            attribution: 'Luftbilder: Landesvermessungen, <a href="/daten#luftbilder">Quellen je Land</a>',
+            attribution: 'Luftbilder: Landesvermessungen, <a href="/daten?ansicht=quellen#luftbilder">Quellen je Land</a>',
           },
           flurstuecke: {
             type: "vector", url: `${MARTIN}/flurstuecke`,
             // Flurstücke, Bodenrichtwerte und Gebäude kommen je Land aus anderer Quelle: Vermerke stehen auf /daten
-            attribution: 'Flurstücke, Bodenrichtwerte, Gebäude: amtliche Daten der Länder, <a href="/daten#quellen">Quellen je Land</a>',
+            attribution: 'Flurstücke, Bodenrichtwerte, Gebäude: amtliche Daten der Länder, <a href="/daten?ansicht=quellen">Quellen je Land</a>',
           },
           brw: {
             type: "vector", url: `${MARTIN}/brw`,
