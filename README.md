@@ -154,6 +154,9 @@ zur Planurkunde, ohne GRZ); einige große Städte wie Mainz, Trier und Ludwigsha
 kommerzielle Nutzung erlaubt, sind gekennzeichnet.
 In Sachsen kommen Bebauungspläne aus Dresden, Chemnitz und Zwickau (alle dl-de/by-2.0, ohne GRZ). Für die übrigen Kommunen zeigt Grundriss live die Karte
 der Landesdirektion (RAPIS), mit Link zur Auskunft im Steckbrief.
+In Niedersachsen kommen rund 15.500 Bebauungspläne und Satzungen aus den Landkreisen Nienburg/Weser, Osterholz, Rotenburg (Wümme) und Stade sowie
+aus rund 45 weiteren Städten und Gemeinden (dl-de/zero-2.0, dl-de/by-2.0 oder CC BY 4.0, Rotenburg ohne Nutzungsbedingungen), meist mit Link zur Planurkunde, ohne GRZ.
+In Schleswig-Holstein ergänzen Norderstedt (dl-de/by-2.0) und Elmshorn (CC BY 4.0) mit zusammen rund 600 Plänen den Dienst des Landes.
 In den übrigen Ländern ohne landesweiten Dienst kommen Bebauungspläne aus kommunalen Diensten; einige davon erlauben nur eine nicht kommerzielle Nutzung,
 Grundriss markiert solche Pläne im Steckbrief.
 Für die Stadt Bremen und Schleswig-Holstein liefern XPlanung-Dienste bei einem Teil der Pläne die GRZ je Baugebiet; sie erscheint dann von selbst im Steckbrief.

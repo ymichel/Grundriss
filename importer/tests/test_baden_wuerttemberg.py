@@ -58,6 +58,7 @@ def test_bplan_fehlender_bezirk_wird_abgelehnt(tmp_path, monkeypatch):
         z.writestr("b.gml", "<wfs:member>")
     client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, content=inhalt.getvalue())))
     monkeypatch.setattr(bplan_bw.httpx, "stream", lambda m, url, **kw: client.stream(m, url))
+    monkeypatch.setattr(bplan_bw.bplan_by, "herunterladen", lambda *_: {"anzahl_quelle": 0, "quellen": {}})  # Stadt Stuttgart
     with pytest.raises(RuntimeError, match="2 von 3"):
         bplan_bw.herunterladen(tmp_path)
     assert not (tmp_path / "arok_bpl.zip").exists()

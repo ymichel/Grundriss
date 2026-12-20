@@ -14,7 +14,7 @@ from pathlib import Path
 
 import psycopg
 
-from . import bplan_bw, bplan_by, bplan_he, bplan_nw, bplan_rp, bplan_sl, bplan_sn, bplan_th, wfs, xplan
+from . import bplan_bw, bplan_by, bplan_he, bplan_ni, bplan_nw, bplan_rp, bplan_sh, bplan_sl, bplan_sn, bplan_th, wfs, xplan
 from .wfs import WfsQuelle
 
 QUELLE = "bplan"
@@ -32,7 +32,7 @@ EBENEN = {
     # Mecklenburg-Vorpommern: landesweiter Dienst des Bauportals MV, alle Verfahrensstände in einer Ebene
     "MV": {"festgesetzt": "sm:B_Plan_wfs"},
 }
-URL = {"BW": bplan_bw.URL, "BY": bplan_by.UEBERSICHT, "BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE, "HH": HH_URL, "MV": MV_URL, "NW": bplan_nw.URL, "RP": bplan_rp.URL, "SL": bplan_sl.UEBERSICHT, "SN": bplan_sn.UEBERSICHT, "TH": bplan_th.URL, **XPLAN}
+URL = {"BW": bplan_bw.URL, "BY": bplan_by.UEBERSICHT, "BE": BE_URL, "BB": BB_URL, "HE": bplan_he.SUCHE, "HH": HH_URL, "MV": MV_URL, "NI": bplan_ni.UEBERSICHT, "NW": bplan_nw.URL, "RP": bplan_rp.URL, "SL": bplan_sl.UEBERSICHT, "SN": bplan_sn.UEBERSICHT, "TH": bplan_th.URL, **XPLAN}
 QUELLENANGABE = {
     "BW": bplan_bw.QUELLENANGABE,
     "BY": bplan_by.QUELLENANGABE,
@@ -41,10 +41,11 @@ QUELLENANGABE = {
     "HE": bplan_he.QUELLENANGABE,
     "HH": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), Bebauungspläne, dl-de/by-2.0",
     "HB": "Freie Hansestadt Bremen, Die Senatorin für Bau, Mobilität und Stadtentwicklung, Bebauungspläne Stadt Bremen, CC BY",
-    "SH": "© GDI-SH, Bebauungspläne (XPlanung), dl-de/by-2.0, Daten bearbeitet",
+    "SH": f"© GDI-SH, Bebauungspläne (XPlanung), dl-de/by-2.0; {bplan_sh.QUELLENANGABE}; Daten bearbeitet",
     "RP": bplan_rp.QUELLENANGABE,
     "SL": bplan_sl.QUELLENANGABE,
     "SN": bplan_sn.QUELLENANGABE,
+    "NI": bplan_ni.QUELLENANGABE,
     "NW": bplan_nw.QUELLENANGABE,
     "TH": bplan_th.QUELLENANGABE,
     "MV": "Land Mecklenburg-Vorpommern, Bauleitpläne in MV (Bauportal MV), dl-de/by-2.0",
@@ -52,7 +53,7 @@ QUELLENANGABE = {
 
 # Felder je Land -> (name, art, festgesetzt_am, gemeinde, inhalt, dokument_url) als SQL über a = attribute
 # Eigene Leser, die Geometrien als GeoJSON mit Koordinatensystem liefern
-GEOJSON = {"BW": bplan_bw, "BY": bplan_by, "NW": bplan_nw, "RP": bplan_rp, "SN": bplan_sn, "TH": bplan_th}
+GEOJSON = {"BW": bplan_bw, "BY": bplan_by, "NI": bplan_ni, "NW": bplan_nw, "RP": bplan_rp, "SN": bplan_sn, "TH": bplan_th}
 SPALTEN = {
     "BW": "a->>'_name', a->>'_art', (a->>'_datum')::date, a->>'_gemeinde', a->>'_inhalt', a->>'_dokument'",
     "BY": "a->>'_name', a->>'_art', (a->>'_datum')::date, a->>'_gemeinde', a->>'_inhalt', a->>'_dokument'",
@@ -97,7 +98,7 @@ SPALTEN = {
 # Schleswig-Holstein wie Bremen, die Gemeinde steht als „[Gemeindeschlüssel: 01058081|Gemeinde: Holzbunge]“ am Plan
 # und die Plannummer fehlt meist im Namen
 SPALTEN["SN"] = SPALTEN["BY"]
-for _land in ("NW", "TH"):
+for _land in ("NI", "NW", "TH"):
     SPALTEN[_land] = SPALTEN["RP"].replace("'RP'", f"'{_land}'").replace("NULL, a->>'_dokument'", "a->>'_inhalt', a->>'_dokument'")
 SPALTEN["SH"] = (
     SPALTEN["HB"]
@@ -162,6 +163,8 @@ def herunterladen(basis: Path, land: str) -> None:
         return
     if land in XPLAN:
         xplan.herunterladen(XPLAN[land], basis)
+        if land == "SH":
+            bplan_sh.herunterladen(basis)
         return
     for stand, typ in EBENEN[land].items():
         # MV: ohne Sortierung liefert der Dienst seitenweise Dubletten (und lässt dafür andere Pläne aus)
@@ -189,7 +192,7 @@ def importieren(conn: psycopg.Connection, data_dir: Path, land: str, abrufdatum:
         _staging(conn, land, GEOJSON[land].features_lesen(basis), "geojson")
         return _abgleichen(conn, land, abrufdatum, basis)
     if land in XPLAN:
-        xplan.staging_laden(conn, land, basis, _xplan_stand)
+        xplan.staging_laden(conn, land, basis, _xplan_stand, bplan_sh.features_lesen(basis) if land == "SH" else ())
         return _abgleichen(conn, land, abrufdatum, basis)
     ordner = {stand: basis / stand for stand in EBENEN[land]}
     with conn.cursor() as cur:

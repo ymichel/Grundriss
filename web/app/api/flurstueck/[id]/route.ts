@@ -78,7 +78,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   // Gibt es für Land bzw. Gemeinde überhaupt B-Plan-Daten? (In diesen Ländern nur ein Teil der Kommunen,
   // in Baden-Württemberg fehlt der Regierungsbezirk Stuttgart außer der Stadt selbst)
   const bplanGeladen = (await pool.query(
-    `SELECT 1 FROM bplan.plan WHERE land = $1 AND gueltig_bis IS NULL AND ($1 NOT IN ('HE', 'BW', 'NW', 'RP', 'SN', 'TH') OR gemeinde = $2) LIMIT 1`,
+    `SELECT 1 FROM bplan.plan WHERE land = $1 AND gueltig_bis IS NULL AND ($1 NOT IN ('HE', 'BW', 'NI', 'NW', 'RP', 'SN', 'TH') OR gemeinde = $2) LIMIT 1`,
     [f.land, f.gemeinde],
   )).rowCount! > 0;
 

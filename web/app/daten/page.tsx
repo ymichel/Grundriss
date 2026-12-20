@@ -157,7 +157,6 @@ FROM meta.bestand b LEFT JOIN lauf l USING (quelle, land)`;
 
 
 // Hinweise je Land und Datenart, wenn nichts geladen ist
-const KEIN_BPLAN_DIENST = "kein landesweiter Dienst, nur einzelne Kommunen";
 const ZELLE: Record<string, string> = {
   "BY:alkis_flurstuecke": "kostenpflichtig; Grenzen live als Karte (Parzellarkarte)", "BY:boris": "kostenpflichtig", "BY:adressen": "kostenpflichtig",
   "SN:boris": "nur Leipzig und Chemnitz; für die übrigen Kommunen kein offener Download",
@@ -168,13 +167,14 @@ const ZELLE: Record<string, string> = {
   "BW:bplan": "Regierungsbezirke Freiburg, Karlsruhe und Tübingen sowie die Stadt Stuttgart; für den übrigen Bezirk Stuttgart keine offenen Daten",
   "HB:bplan": "nur Stadt Bremen",
   "BY:bplan": "nur München, Memmingen und die Landkreise Regensburg, Amberg-Sulzbach und Cham; landesweit live als Karte (DiPlanPortal)",
-  "SH:bplan": "nur Pläne, die als XPlanung vorliegen",
+  "SH:bplan": "nur Pläne, die als XPlanung vorliegen, sowie Norderstedt und Elmshorn",
   "SL:bplan": "nur Gemeinden mit eigenem Dienst",
   "SN:bplan": "nur Dresden, Chemnitz und Zwickau; landesweit live als Karte (RAPIS)",
   "RP:bplan": "nur Kommunen, die ihre Pläne dem Geoportal des Landes melden; einige große Städte wie Mainz, Trier und Ludwigshafen fehlen",
   "HE:bplan": "nur Kommunen mit eigenem Dienst",
   "NW:bplan": "nur Kommunen, die ihre Pläne dem Land melden", "TH:bplan": "nur Kommunen, die ihre Pläne dem Land melden",
-  "NI:bplan": KEIN_BPLAN_DIENST, "ST:bplan": KEIN_BPLAN_DIENST,
+  "NI:bplan": "nur die Landkreise Nienburg/Weser, Osterholz, Rotenburg (Wümme) und Stade sowie rund 45 weitere Städte und Gemeinden",
+  "ST:bplan": "kein landesweiter Dienst, nur einzelne Kommunen",
 };
 // Grundregel: jede Landes-Pipeline sieht alle Datenarten vor. Was es nicht gibt, steht hier
 // ausdrücklich; alles andere ohne Pipeline gilt als „noch nicht eingebaut“.

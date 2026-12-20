@@ -13,8 +13,10 @@ import json
 import re
 import struct
 import tempfile
+import time
 import zipfile
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -139,6 +141,8 @@ class Stelle:
     hoechstens: int | None = None  # so viele Objekte gibt der Dienst je Abruf her
     format: Callable[[bytes], list[dict]] | None = None  # Leser, wenn die Antwort kein GeoJSON ist
     seiten: tuple[str, str, int] | None = None  # Parameter für Anzahl und Beginn sowie Größe, wenn der Dienst nur seitenweise liefert
+    verbinden: Callable[[list[dict]], list[dict]] | None = None  # führt zusammengehörende Objekte aller Seiten zusammen
+    holen: Callable[[httpx.Client], list[dict]] | None = None  # eigener Abruf, wenn ein Plan aus mehreren Adressen besteht
 
 
 def _wfs(typ: str, **mehr: str) -> dict:
@@ -198,7 +202,9 @@ STELLEN = {
 
 
 def _holen(client: httpx.Client, s: Stelle) -> list[dict]:
-    if s.seiten:
+    if s.holen:
+        features = s.holen(client)
+    elif s.seiten:
         anzahl, beginn, groesse = s.seiten
         features, ohne_seiten = [], replace(s, seiten=None, hoechstens=groesse)
         while True:
@@ -208,6 +214,8 @@ def _holen(client: httpx.Client, s: Stelle) -> list[dict]:
                 break
     else:
         features = _abruf(client, s)
+    if s.verbinden:
+        features = s.verbinden(features)
     features = [f for f in features if f.get("geometry")]
     if not features:
         raise RuntimeError("keine Pläne erhalten")
@@ -215,8 +223,15 @@ def _holen(client: httpx.Client, s: Stelle) -> list[dict]:
 
 
 def _abruf(client: httpx.Client, s: Stelle, ganz: bool = True) -> list[dict]:
-    r = client.get(s.url, params=s.params or None)
-    r.raise_for_status()
+    for pause in (3, 10, None):  # kurze Aussetzer der Dienste überbrücken
+        try:
+            r = client.get(s.url, params=s.params or None)
+            r.raise_for_status()
+            break
+        except httpx.HTTPError as e:
+            if pause is None or isinstance(e, httpx.HTTPStatusError) and e.response.status_code < 500:
+                raise
+            time.sleep(pause)
     if s.format:
         features = s.format(r.content)
     else:
@@ -237,25 +252,34 @@ def _vorheriger(basis: Path, name: str) -> Path | None:
     return frueher[-1] if frueher else None
 
 
-def herunterladen(basis: Path, stellen: dict[str, Stelle] = STELLEN) -> dict:
+def herunterladen(basis: Path, stellen: dict[str, Stelle] = STELLEN, gleichzeitig: int = 1, ausfaelle: int = 0,
+                  anzahl: Callable[[httpx.Client], int] | None = None) -> dict:
+    """So viele Quellen wie `ausfaelle` dürfen fehlen, auch wenn es von ihnen noch keinen früheren Abruf gibt."""
     basis.mkdir(parents=True, exist_ok=True)
     eintraege = {}
-    with httpx.Client(timeout=120, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
-        for i, (name, s) in enumerate(stellen.items(), 1):
-            ziel, fehler = basis / f"{name}.json.gz", None
+    with httpx.Client(timeout=120, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client, ThreadPoolExecutor(gleichzeitig) as pool:
+        def einer(s: Stelle) -> tuple[list[dict], str | None]:
             try:
-                features = _holen(client, s)
+                return _holen(client, s), None
             except (httpx.HTTPError, RuntimeError, ValueError, KeyError, SyntaxError, zipfile.BadZipFile) as e:
-                fehler = f"{type(e).__name__}: {e}"[:300]
+                return [], f"{type(e).__name__}: {e}"[:300]
+
+        for i, (name, (features, fehler)) in enumerate(zip(stellen, pool.map(einer, stellen.values())), 1):
+            if fehler:
                 alt = _vorheriger(basis, name)
-                if not alt:
-                    raise RuntimeError(f"B-Pläne {name}: {fehler}") from e
-                features = json.loads(gzip.decompress(alt.read_bytes()))
-                print(f"  {name}: {fehler}; der Abruf vom {alt.parent.name} gilt weiter", flush=True)
-            ziel.write_bytes(gzip.compress(json.dumps(features, ensure_ascii=False).encode()))
+                if alt:
+                    features = json.loads(gzip.decompress(alt.read_bytes()))
+                    print(f"  {name}: {fehler}; der Abruf vom {alt.parent.name} gilt weiter", flush=True)
+                elif ausfaelle:
+                    ausfaelle -= 1
+                    print(f"  {name}: {fehler}; die Quelle fehlt vorerst", flush=True)
+                else:
+                    raise RuntimeError(f"B-Pläne {name}: {fehler}")
+            (basis / f"{name}.json.gz").write_bytes(gzip.compress(json.dumps(features, ensure_ascii=False).encode()))
             eintraege[name] = {"anzahl": len(features), "fehler": fehler}
             print(f"  {i}/{len(stellen)} Quellen geladen ({name}: {len(features)})", flush=True)
-    meta = {"quellen": eintraege, "anzahl_quelle": sum(e["anzahl"] for e in eintraege.values()),
+        gesamt = anzahl(client) if anzahl else sum(e["anzahl"] for e in eintraege.values())
+    meta = {"quellen": eintraege, "anzahl_quelle": gesamt,
             "abgerufen": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     (basis / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     return meta

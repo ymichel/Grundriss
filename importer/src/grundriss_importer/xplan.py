@@ -11,7 +11,7 @@ import gzip
 import json
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import psycopg
@@ -71,7 +71,8 @@ def verhaeltniszahl(text: str | None, hoechstens: float) -> float | None:
     return wert if 0 < wert <= hoechstens else None
 
 
-def staging_laden(conn: psycopg.Connection, land: str, basis: Path, stand_aus) -> None:
+def staging_laden(conn: psycopg.Connection, land: str, basis: Path, stand_aus, weitere: Iterable[tuple[str, dict, str]] = ()) -> None:
+    """`weitere` sind Pläne anderer Quellen desselben Landes mit gleich benannten Attributen und der Fläche als GeoJSON."""
     plan_ids, schluessel = {}, []
     with conn.cursor() as cur:
         cur.execute("TRUNCATE staging.bplan, staging.baugebiet")
@@ -86,6 +87,9 @@ def staging_laden(conn: psycopg.Connection, land: str, basis: Path, stand_aus) -
                     a["_dokument"] = url
                 cp.write_row((land, a["gmlId"], json.dumps(a, ensure_ascii=False, sort_keys=True), gml))
         _vollstaendig(basis / "plaene", schluessel)
+        with cur.copy("COPY staging.bplan (land, plan_id, attribute, geojson) FROM STDIN") as cp:
+            for plan_id, a, geojson in weitere:
+                cp.write_row((land, plan_id, json.dumps(a, ensure_ascii=False, sort_keys=True), geojson))
         schluessel = []
         with cur.copy("COPY staging.baugebiet (plan_id, objekt_id, nutzung, grz, gfz, gml) FROM STDIN") as cp:
             for a, gml in objekte_lesen(basis / "baugebiete", "position"):

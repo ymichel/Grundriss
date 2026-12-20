@@ -18,7 +18,7 @@ from pathlib import Path
 import httpx
 import psycopg
 
-from . import alkis_flurstuecke, boris, bplan, bplan_bw, bplan_by, bplan_nw, bplan_rp, bplan_sl, bplan_sn, bplan_th, bw_opendata, lgb_shape, lod2, wfs, xplan
+from . import alkis_flurstuecke, boris, bplan, bplan_bw, bplan_by, bplan_ni, bplan_nw, bplan_rp, bplan_sh, bplan_sl, bplan_sn, bplan_th, bw_opendata, lgb_shape, lod2, wfs, xplan
 from .wfs import USER_AGENT, WfsQuelle
 
 
@@ -137,6 +137,8 @@ def bplaene(client: httpx.Client, land: str, lauf: dict) -> Befund:
         return _anzahl(bplan_rp.anzahl_online(client), (_roh_meta(lauf) or {}).get("anzahl_quelle"))
     if land == "SN":
         return _anzahl(bplan_sn.anzahl_online(client), (_roh_meta(lauf) or {}).get("anzahl_quelle"))
+    if land == "NI":
+        return _anzahl(bplan_ni.anzahl_online(client), (_roh_meta(lauf) or {}).get("anzahl_quelle"))
     if land == "NW":
         return _anzahl(bplan_nw.anzahl_online(client), (_roh_meta(lauf) or {}).get("anzahl_quelle"))
     if land == "TH":
@@ -152,6 +154,8 @@ def bplaene(client: httpx.Client, land: str, lauf: dict) -> Befund:
             lokal += json.loads((basis / stand / "meta.json").read_text())["anzahl_quelle"]
         except (OSError, ValueError, KeyError):
             return _anzahl(online, None)
+    if land == "SH" and (staedte := (_roh_meta(lauf) or {}).get("anzahl_quelle")):
+        online, lokal = online + bplan_sh.anzahl_online(client), lokal + staedte
     return _anzahl(online, lokal)
 
 
