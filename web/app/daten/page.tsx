@@ -303,7 +303,7 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
                 {l.name}
                 {pipelines(l.kuerzel).length > 0 && (
                   <Knoepfe land={l.kuerzel} landName={l.name} gesperrt={!vonHier} offen={offenesLand.has(l.kuerzel)}
-                           arten={ARTEN.filter((a) => pipelines(l.kuerzel).includes(a.quelle)).map((a) => a.titel)}
+                           arten={ARTEN.filter((a) => pipelines(l.kuerzel).includes(a.quelle))}
                            aktionen={hatWas(l.kuerzel) ? ["aktualisieren", "entfernen", "neuladen"] : ["laden"]} />
                 )}
               </th>

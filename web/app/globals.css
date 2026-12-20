@@ -142,3 +142,9 @@ table.alternativen td:last-child { text-align: right; white-space: nowrap; }
 .auftrag td:first-child, .auftrag td:last-child { white-space: nowrap; }
 .auftrag td:last-child { width: 1%; }
 .auftrag td:last-child .knoepfe { flex-wrap: nowrap; }
+.auswahl { width: min(460px, 92vw); border: 1px solid #c2c7cd; border-radius: 6px; padding: 16px 18px; font-weight: normal; text-align: left; white-space: normal; box-shadow: 0 8px 30px rgba(0,0,0,.25); }
+.auswahl::backdrop { background: rgba(31,42,55,.35); }
+.auswahl h2 { margin: 0 0 8px; font-size: 17px; }
+.auswahl label { display: flex; gap: 8px; align-items: flex-start; padding: 7px 0; border-top: 1px solid #eceef0; cursor: pointer; }
+.auswahl .knoepfe { gap: 8px; margin-top: 12px; }
+.auswahl .knoepfe button { font-size: 13px; padding: 4px 12px; }

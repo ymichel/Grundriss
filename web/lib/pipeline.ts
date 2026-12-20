@@ -1,4 +1,4 @@
-import { execSync, spawn } from "node:child_process";
+import { execFile, execSync, spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { datenOrdner } from "./db";
@@ -68,4 +68,16 @@ export function importerStarten(befehl: string, log: string, anhaengen = false):
 
 export function onlinePruefen(): void {
   if (!onlinePruefungLaeuft()) importerStarten("online-pruefen", "online_pruefen.log");
+}
+
+// Nur ein Land prüfen und auf das Ergebnis warten (steht danach in meta.online_stand). Antwortet ein Dienst nicht,
+// endet die Prüfung nach drei Minuten ohne Fehler; dann fehlt dort ein frisches Ergebnis.
+export function onlinePruefenLand(land: string): Promise<void> {
+  return new Promise((fertig) => {
+    execFile("sh", ["-c", `exec ${IMPORTER} online-pruefen --land ${land}`],
+      { cwd: path.join(process.cwd(), ".."), env: umgebung(), timeout: 180_000 }, (fehler) => {
+        if (fehler) console.error(`Online-Prüfung ${land}:`, fehler.message);
+        fertig();
+      });
+  });
 }

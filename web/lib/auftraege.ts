@@ -50,8 +50,8 @@ async function aendern<T>(tun: (c: PoolClient) => Promise<T>): Promise<T> {
   return erg;
 }
 
-// Trägt eine Aktion für das ganze Land als Gruppe einzelner Schritte ein
-export function einreihen(land: string, aktion: Aktion): Promise<number> {
+// Trägt eine Aktion als Gruppe einzelner Schritte ein, für das ganze Land oder nur für `arten`
+export function einreihen(land: string, aktion: Aktion, arten: Art[] = pipelines(land)): Promise<number> {
   return aendern(async (c) => {
     const offen = await c.query(`SELECT 1 FROM meta.auftrag WHERE land = $1 AND status IN ${OFFEN} LIMIT 1`, [land]);
     if (offen.rowCount) throw new AuftragFehler("Für dieses Land gibt es schon einen offenen Auftrag.");
@@ -67,9 +67,9 @@ export function einreihen(land: string, aktion: Aktion): Promise<number> {
     const vorher = aktion === "entfernen" || aktion === "neuladen" ? [await neu("entfernen", null, [])] : [];
     if (aktion !== "entfernen") {
       let flurstuecke: number[] = [];
-      for (const art of pipelines(land)) {
-        // Adressen entstehen aus den Flurstücken; nur Berlin hat dafür eine eigene Quelle
-        const download = art === "adressen" && land !== "BE" ? vorher : [await neu("download", art, vorher)];
+      for (const art of pipelines(land).filter((a) => arten.includes(a))) {
+        // Adressen entstehen aus den Flurstücken; nur Berlin und Baden-Württemberg haben dafür eine eigene Quelle
+        const download = art === "adressen" && !["BE", "BW"].includes(land) ? vorher : [await neu("download", art, vorher)];
         const id = await neu("import", art, art === "adressen" ? [...new Set([...download, ...flurstuecke])] : download);
         if (art === "alkis_flurstuecke") flurstuecke = [id];
       }
