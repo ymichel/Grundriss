@@ -170,10 +170,11 @@ const ZELLE: Record<string, string> = {
   "BY:bplan": "nur München, Memmingen und die Landkreise Regensburg, Amberg-Sulzbach und Cham; landesweit live als Karte (DiPlanPortal)",
   "SH:bplan": "nur Pläne, die als XPlanung vorliegen",
   "SL:bplan": "nur Gemeinden mit eigenem Dienst",
+  "SN:bplan": "nur Dresden, Chemnitz und Zwickau; landesweit live als Karte (RAPIS)",
   "RP:bplan": "nur Kommunen, die ihre Pläne dem Geoportal des Landes melden; einige große Städte wie Mainz, Trier und Ludwigshafen fehlen",
   "HE:bplan": "nur Kommunen mit eigenem Dienst",
   "NW:bplan": KEIN_BPLAN_DIENST, "NI:bplan": KEIN_BPLAN_DIENST,
-  "SN:bplan": KEIN_BPLAN_DIENST, "ST:bplan": KEIN_BPLAN_DIENST, "TH:bplan": KEIN_BPLAN_DIENST,
+  "ST:bplan": KEIN_BPLAN_DIENST, "TH:bplan": KEIN_BPLAN_DIENST,
 };
 // Grundregel: jede Landes-Pipeline sieht alle Datenarten vor. Was es nicht gibt, steht hier
 // ausdrücklich; alles andere ohne Pipeline gilt als „noch nicht eingebaut“.
@@ -377,7 +378,7 @@ export default async function Datenbestand({ searchParams }: { searchParams: Pro
       <table className="quellen">
         <tbody>
           {Object.values(LIVEKARTEN).map((k) => (
-            <tr key={k.titel}><th>{landName.get(k.land)}, {k.titel}</th><td className="klein">{k.quelle} ({k.hinweis})</td></tr>
+            <tr key={k.land + k.titel}><th>{landName.get(k.land)}, {k.titel}</th><td className="klein">{k.quelle} ({k.hinweis})</td></tr>
           ))}
         </tbody>
       </table>

@@ -10,6 +10,8 @@ const wms = (url: string, layer: string) =>
   + "&CRS=EPSG:3857&WIDTH=512&HEIGHT=512&BBOX={bbox-epsg-3857}";
 const DIPLAN = "https://gdiserv.bayern.de/bauleitplanung-diplan/wms";
 const DIPLAN_LAYER = "diplan_mirror_bayern_wirksam";
+const RAPIS = "https://rapis.ipm-gis.de/arcgis/services/WMS_BPLAN/MapServer/WMSServer";
+const RAPIS_LAYER = "1,3,4"; // Geltungsbereiche in Planung und in Kraft, Satzungsbereiche
 
 export const LIVEKARTEN = {
   parzellen: {
@@ -24,13 +26,22 @@ export const LIVEKARTEN = {
     quelle: "Bauleitplanung Bayern (DiPlanPortal Bayern), CC BY-ND 4.0",
     hinweis: "rechtskräftige Pläne, soweit die Gemeinden sie schon eingestellt haben",
   },
+  rapis: {
+    land: "SN", titel: "Bebauungspläne (Karte)", bounds: [11.87, 50.17, 15.04, 51.69] as [number, number, number, number], ab: 10,
+    tiles: wms(RAPIS, RAPIS_LAYER),
+    quelle: "Bebauungspläne Sachsen: Landesdirektion Sachsen, RAPIS",
+    hinweis: "Geltungsbereiche aller Kommunen nach Kenntnisstand der Landesdirektion",
+  },
 } as const;
 
-// Auskunftsseite des DiPlanPortals zu den Plänen an einer Stelle (Name, Datum, Planurkunde)
-export function diplanAuskunft(lon: number, lat: number): string {
+const auskunft = (url: string, layer: string, lon: number, lat: number) => {
   const x = (lon * 20037508.342789244) / 180;
   const y = (Math.log(Math.tan(((90 + lat) * Math.PI) / 360)) / Math.PI) * 20037508.342789244;
   const r = 50;
-  return `${DIPLAN}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=${DIPLAN_LAYER}&QUERY_LAYERS=${DIPLAN_LAYER}&STYLES=`
+  return `${url}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=${layer}&QUERY_LAYERS=${layer}&STYLES=`
     + `&INFO_FORMAT=text/html&CRS=EPSG:3857&WIDTH=101&HEIGHT=101&I=50&J=50&FEATURE_COUNT=10&BBOX=${[x - r, y - r, x + r, y + r].join(",")}`;
-}
+};
+
+// Auskunftsseiten der Kartendienste zu den Plänen an einer Stelle (Name, Stand, Datum)
+export const diplanAuskunft = (lon: number, lat: number) => auskunft(DIPLAN, DIPLAN_LAYER, lon, lat);
+export const rapisAuskunft = (lon: number, lat: number) => auskunft(RAPIS, RAPIS_LAYER, lon, lat);

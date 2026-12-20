@@ -10,10 +10,12 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     `SELECT f.version_id, f.land, f.kennzeichen, f.gemarkung, f.flur, f.zaehler, f.nenner, f.gemeinde,
             f.amtliche_flaeche::float AS amtliche_flaeche, f.lage, f.nutzung_text, f.gueltig_von,
             ST_AsGeoJSON(ST_Transform(f.geom, 4326), 7)::json AS geometrie,
+            ST_X(m.punkt) AS lon, ST_Y(m.punkt) AS lat,
             (SELECT quellenangabe FROM meta.import_lauf l
               WHERE l.quelle = 'alkis_flurstuecke' AND l.land = f.land AND l.status = 'ok'
               ORDER BY l.id DESC LIMIT 1) AS quelle_flurstueck
-     FROM alkis.flurstueck f WHERE f.version_id = $1`,
+     FROM alkis.flurstueck f, LATERAL (SELECT ST_Transform(ST_PointOnSurface(f.geom), 4326) AS punkt) m
+     WHERE f.version_id = $1`,
     [id],
   );
   if (!flurstueck.rowCount) return NextResponse.json({ fehler: "nicht gefunden" }, { status: 404 });
@@ -73,10 +75,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       )).rows[0]?.quellenangabe
     : null;
 
-  // Gibt es für Land bzw. Gemeinde überhaupt B-Plan-Daten? (Hessen und Rheinland-Pfalz: nur ein Teil der Kommunen,
+  // Gibt es für Land bzw. Gemeinde überhaupt B-Plan-Daten? (Hessen, Rheinland-Pfalz und Sachsen: nur ein Teil der Kommunen,
   // Baden-Württemberg: ohne den Regierungsbezirk Stuttgart)
   const bplanGeladen = (await pool.query(
-    `SELECT 1 FROM bplan.plan WHERE land = $1 AND gueltig_bis IS NULL AND ($1 NOT IN ('HE', 'BW', 'RP') OR gemeinde = $2) LIMIT 1`,
+    `SELECT 1 FROM bplan.plan WHERE land = $1 AND gueltig_bis IS NULL AND ($1 NOT IN ('HE', 'BW', 'RP', 'SN') OR gemeinde = $2) LIMIT 1`,
     [f.land, f.gemeinde],
   )).rowCount! > 0;
 

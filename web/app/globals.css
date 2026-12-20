@@ -101,6 +101,7 @@ table.alternativen td:last-child { text-align: right; white-space: nowrap; }
 .legende .plan.festgesetzt { border-color: #7c3aed; }
 .legende .plan.verfahren { border-color: #0891b2; }
 .legende .plan.diplan { border-color: #ff0; background: #ddd; }
+.legende .plan.rapis { border: 2px dashed #222; }
 .legende-laender .kosten { background: repeating-linear-gradient(45deg, #c9cdd3 0 3px, #b91c1c 3px 4px); }
 .online { display: inline-block; border-radius: 3px; padding: 0 5px; border: 1px solid; margin-top: 3px; cursor: help; }
 .online-neuer { color: #8a4b00; background: #fff1dc; border-color: #f2c48a; }

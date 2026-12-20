@@ -137,22 +137,11 @@ class Stelle:
     srid: int
     lesen: Callable[[list[dict]], Iterator[Plan]]
     hoechstens: int | None = None  # so viele Objekte gibt der Dienst je Abruf her
+    format: Callable[[bytes], list[dict]] | None = None  # Leser, wenn die Antwort kein GeoJSON ist
 
 
 def _wfs(typ: str, **mehr: str) -> dict:
     return {"service": "WFS", "version": "2.0.0", "request": "GetFeature", "typeNames": typ, **mehr}
-
-
-GEOSERVER = {"outputFormat": "application/json", "srsName": "EPSG:25833"}
-STELLEN = {
-    "muenchen": Stelle(MUENCHEN, _wfs("gsm_wfs:vagrund_baug_umgriff_opendata", **GEOSERVER), 25833, _muenchen),
-    # ArcGIS liefert GeoJSON nur in Länge und Breite
-    "regensburg": Stelle(REGENSBURG, _wfs("lkr_bauleitplanung:Bebauungsplaene_mit_Wirksamkeit_-_Geltungsbereiche", outputFormat="GEOJSON"),
-                         4326, _regensburg),
-    "amberg_sulzbach": Stelle(AMBERG, _wfs("geltungsbereiche:geltungsbereiche", **GEOSERVER), 25833, _amberg),
-    "cham": Stelle(CHAM, {"where": "1=1", "outFields": "*", "outSR": "25833", "f": "geojson"}, 25833, _cham, hoechstens=10_000),
-    "memmingen": Stelle(MEMMINGEN, {}, 25832, _memmingen),
-}
 
 
 # --------------------------------------------------------------------------- Download
@@ -195,11 +184,23 @@ def geopackage_lesen(zip_inhalt: bytes) -> list[dict]:
             for g, *werte in zip(geometrien, *spalten) if g is not None]
 
 
+GEOSERVER = {"outputFormat": "application/json", "srsName": "EPSG:25833"}
+STELLEN = {
+    "muenchen": Stelle(MUENCHEN, _wfs("gsm_wfs:vagrund_baug_umgriff_opendata", **GEOSERVER), 25833, _muenchen),
+    # ArcGIS liefert GeoJSON nur in Länge und Breite
+    "regensburg": Stelle(REGENSBURG, _wfs("lkr_bauleitplanung:Bebauungsplaene_mit_Wirksamkeit_-_Geltungsbereiche", outputFormat="GEOJSON"),
+                         4326, _regensburg),
+    "amberg_sulzbach": Stelle(AMBERG, _wfs("geltungsbereiche:geltungsbereiche", **GEOSERVER), 25833, _amberg),
+    "cham": Stelle(CHAM, {"where": "1=1", "outFields": "*", "outSR": "25833", "f": "geojson"}, 25833, _cham, hoechstens=10_000),
+    "memmingen": Stelle(MEMMINGEN, {}, 25832, _memmingen, format=geopackage_lesen),
+}
+
+
 def _holen(client: httpx.Client, s: Stelle) -> list[dict]:
     r = client.get(s.url, params=s.params or None)
     r.raise_for_status()
-    if s.url.endswith(".zip"):
-        features = geopackage_lesen(r.content)
+    if s.format:
+        features = s.format(r.content)
     else:
         d = r.json()
         features = d["features"]
@@ -218,15 +219,15 @@ def _vorheriger(basis: Path, name: str) -> Path | None:
     return frueher[-1] if frueher else None
 
 
-def herunterladen(basis: Path) -> dict:
+def herunterladen(basis: Path, stellen: dict[str, Stelle] = STELLEN) -> dict:
     basis.mkdir(parents=True, exist_ok=True)
     eintraege = {}
     with httpx.Client(timeout=120, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
-        for i, (name, s) in enumerate(STELLEN.items(), 1):
+        for i, (name, s) in enumerate(stellen.items(), 1):
             ziel, fehler = basis / f"{name}.json.gz", None
             try:
                 features = _holen(client, s)
-            except (httpx.HTTPError, RuntimeError, ValueError, KeyError, zipfile.BadZipFile) as e:
+            except (httpx.HTTPError, RuntimeError, ValueError, KeyError, SyntaxError, zipfile.BadZipFile) as e:
                 fehler = f"{type(e).__name__}: {e}"[:300]
                 alt = _vorheriger(basis, name)
                 if not alt:
@@ -235,22 +236,22 @@ def herunterladen(basis: Path) -> dict:
                 print(f"  {name}: {fehler}; der Abruf vom {alt.parent.name} gilt weiter", flush=True)
             ziel.write_bytes(gzip.compress(json.dumps(features, ensure_ascii=False).encode()))
             eintraege[name] = {"anzahl": len(features), "fehler": fehler}
-            print(f"  {i}/{len(STELLEN)} Quellen geladen ({name}: {len(features)})", flush=True)
+            print(f"  {i}/{len(stellen)} Quellen geladen ({name}: {len(features)})", flush=True)
     meta = {"quellen": eintraege, "anzahl_quelle": sum(e["anzahl"] for e in eintraege.values()),
             "abgerufen": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     (basis / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     return meta
 
 
-def anzahl_online(client: httpx.Client) -> int:
-    return sum(len(_holen(client, s)) for s in STELLEN.values())
+def anzahl_online(client: httpx.Client, stellen: dict[str, Stelle] = STELLEN) -> int:
+    return sum(len(_holen(client, s)) for s in stellen.values())
 
 
 # --------------------------------------------------------------------------- Lesen
 
-def plaene_lesen(name: str, features: list[dict]) -> Iterator[tuple[str, dict, str]]:
+def plaene_lesen(name: str, features: list[dict], stellen: dict[str, Stelle] = STELLEN) -> Iterator[tuple[str, dict, str]]:
     """(Kennung, Attribute, GeoJSON mit Koordinatensystem) je Plan. Gleiche Kennungen bekommen eine laufende Nummer."""
-    s, gesehen = STELLEN[name], {}
+    s, gesehen = stellen[name], {}
     for schluessel, attr, geometrie in s.lesen(features):
         n = gesehen[schluessel] = gesehen.get(schluessel, 0) + 1
         sauber = {k: v.strip() if isinstance(v, str) else v for k, v in attr.items()
@@ -259,6 +260,6 @@ def plaene_lesen(name: str, features: list[dict]) -> Iterator[tuple[str, dict, s
                json.dumps({**geometrie, "crs": {"type": "name", "properties": {"name": f"EPSG:{s.srid}"}}}))
 
 
-def features_lesen(basis: Path) -> Iterator[tuple[str, dict, str]]:
-    for name in STELLEN:
-        yield from plaene_lesen(name, json.loads(gzip.decompress((basis / f"{name}.json.gz").read_bytes())))
+def features_lesen(basis: Path, stellen: dict[str, Stelle] = STELLEN) -> Iterator[tuple[str, dict, str]]:
+    for name in stellen:
+        yield from plaene_lesen(name, json.loads(gzip.decompress((basis / f"{name}.json.gz").read_bytes())), stellen)

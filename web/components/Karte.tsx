@@ -1,7 +1,7 @@
 "use client";
 
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from "maplibre-gl";
-import { LIVEKARTEN } from "@/lib/livekarten";
+import { LIVEKARTEN, rapisAuskunft } from "@/lib/livekarten";
 import { luftbildKachel } from "@/lib/luftbild";
 import Punkt, { type PunktDaten } from "./Punkt";
 import { useEffect, useRef, useState } from "react";
@@ -22,7 +22,7 @@ type Steckbrief = {
   flurstueck: {
     version_id: number; land: string; kennzeichen: string; gemarkung: string | null; flur: string | null;
     zaehler: string | null; nenner: string | null; gemeinde: string | null; amtliche_flaeche: number | null;
-    lage: string | null; nutzung_text: string | null; gueltig_von: string; geometrie: GeoJSONGeometry;
+    lage: string | null; nutzung_text: string | null; gueltig_von: string; geometrie: GeoJSONGeometry; lon: number; lat: number;
   };
   bodenwert: { stichtag: string | null; brw: number | null; bodenwert: number | null; abdeckung: number | null;
                anzahl_zonen: number; ueberlagert: boolean } | null;
@@ -143,6 +143,10 @@ export default function Karte() {
             type: "raster", tileSize: 512, minzoom: LIVEKARTEN.diplan.ab, maxzoom: 19, bounds: [...LIVEKARTEN.diplan.bounds],
             tiles: [LIVEKARTEN.diplan.tiles], attribution: LIVEKARTEN.diplan.quelle,
           },
+          rapis: {
+            type: "raster", tileSize: 512, minzoom: LIVEKARTEN.rapis.ab, maxzoom: 19, bounds: [...LIVEKARTEN.rapis.bounds],
+            tiles: [LIVEKARTEN.rapis.tiles], attribution: LIVEKARTEN.rapis.quelle,
+          },
           bplaene: { type: "vector", url: `${MARTIN}/bplaene` },
           flurstuecke: {
             type: "vector", url: `${MARTIN}/flurstuecke`,
@@ -183,6 +187,7 @@ export default function Karte() {
             paint: { "line-color": "#1d4ed8", "line-width": 1.5, "line-dasharray": [3, 2], "line-opacity": 0.8 } },
           { id: "parzellen", type: "raster", source: "parzellen", minzoom: LIVEKARTEN.parzellen.ab },
           { id: "diplan", type: "raster", source: "diplan", minzoom: LIVEKARTEN.diplan.ab, layout: { visibility: "none" } },
+          { id: "rapis", type: "raster", source: "rapis", minzoom: LIVEKARTEN.rapis.ab, layout: { visibility: "none" } },
           {
             id: "bplan-flaeche", type: "fill", source: "bplaene", "source-layer": "bplaene", layout: { visibility: "none" },
             paint: { "fill-color": ["match", ["get", "stand"], "festgesetzt", "#7c3aed", "im_verfahren", "#0891b2", "#9ca3af"], "fill-opacity": 0.12 },
@@ -342,7 +347,7 @@ export default function Karte() {
       [["brw-flaeche", "brw-linie"], brwSichtbar],
       [["abgleich"], abgleichSichtbar],
       [["luftbild"], luftbildSichtbar],
-      [["diplan", "bplan-flaeche", "bplan-linie"], bplanSichtbar],
+      [["diplan", "rapis", "bplan-flaeche", "bplan-linie"], bplanSichtbar],
     ];
     try {
       for (const [ids, an] of stand)
@@ -435,6 +440,7 @@ export default function Karte() {
             <div className="klein"><span className="plan festgesetzt" /> festgesetzt <span className="plan verfahren" /> im Verfahren{" "}
               <span className="plan ausser" /> außer Kraft</div>
             <div className="klein">Bayern zusätzlich: <span className="plan diplan" /> rechtskräftig laut DiPlanPortal</div>
+            <div className="klein">Sachsen zusätzlich: <span className="plan rapis" /> in Kraft, grau in Planung, laut Landesdirektion</div>
           </div>
         )}
         </div>
@@ -562,6 +568,9 @@ export default function Karte() {
                 ? <p className="hinweis">Kein Bebauungsplan bekannt. Ohne Plan gilt meist § 34 BauGB (Einfügen in die Umgebung).</p>
                 : <p className="hinweis">Für diese Gemeinde liegen keine B-Plan-Daten vor (Land noch nicht eingebaut oder keine offenen Daten für diese Gemeinde). Ob ein Plan gilt, ist deshalb offen.</p>
             )}
+            {f.land === "SN" && <p className="klein">
+              <a href={rapisAuskunft(f.lon, f.lat)} target="_blank" rel="noreferrer">Auskunft der Landesdirektion zu dieser Stelle</a>
+              {" "}(RAPIS, landesweit nach deren Kenntnisstand)</p>}
             {daten.plaene.some((p) => p.stand === "festgesetzt" && p.grz == null) && (
               <p className="klein">Für dieses Flurstück liegt keine zulässige GRZ in maschinenlesbarer Form vor. Sie steht in der Planurkunde.</p>
             )}

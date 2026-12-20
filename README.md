@@ -149,6 +149,8 @@ Regierungsbezirk Stuttgart gibt es dort keine.
 In Rheinland-Pfalz kommen rund 14.400 Bebauungspläne von etwa 1.150 Gemeinden aus dem Geoportal des Landes (Planumringe dl-de/by-2.0, mit Link
 zur Planurkunde, ohne GRZ); einige große Städte wie Mainz, Trier und Ludwigshafen melden dort keine. Pläne, deren Kommune nur eine nicht
 kommerzielle Nutzung erlaubt, sind gekennzeichnet.
+In Sachsen kommen Bebauungspläne aus Dresden, Chemnitz und Zwickau (alle dl-de/by-2.0, ohne GRZ). Für die übrigen Kommunen zeigt Grundriss live die Karte
+der Landesdirektion (RAPIS), mit Link zur Auskunft im Steckbrief.
 In den übrigen Ländern ohne landesweiten Dienst kommen Bebauungspläne aus kommunalen Diensten; einige davon erlauben nur eine nicht kommerzielle Nutzung,
 Grundriss markiert solche Pläne im Steckbrief.
 Für die Stadt Bremen und Schleswig-Holstein liefern XPlanung-Dienste bei einem Teil der Pläne die GRZ je Baugebiet; sie erscheint dann von selbst im Steckbrief.
